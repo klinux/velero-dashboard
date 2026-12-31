@@ -22,7 +22,7 @@ import { ClusterSelector } from "./cluster-selector";
 import { useWebSocket } from "@/hooks/use-ws";
 import { useClusterAutoSelect } from "@/hooks/use-cluster-auto-select";
 import { useAuthStore } from "@/lib/auth";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import { useClusterStore } from "@/lib/cluster";
 import { useEffect } from "react";
 
@@ -36,7 +36,17 @@ function getInitials(name: string | null): string {
     .join("");
 }
 
+const PUBLIC_PATHS = ["/login", "/auth/callback"];
+
 export function DashboardShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (PUBLIC_PATHS.includes(pathname)) {
+    return <>{children}</>;
+  }
+  return <DashboardShellInner>{children}</DashboardShellInner>;
+}
+
+function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const [opened, { toggle }] = useDisclosure();
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const { username, role, authMode, logout } = useAuthStore();
