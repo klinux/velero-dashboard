@@ -51,9 +51,10 @@ func main() {
 
 	// Initialize notification store (reuses same storage type)
 	notifStore, err := notification.NewStore(notification.StoreConfig{
-		StorageType: cfg.Cluster.StorageType,
-		DBPath:      cfg.Cluster.DBPath,
-		Namespace:   cfg.Cluster.Namespace,
+		StorageType:   cfg.Cluster.StorageType,
+		DBPath:        cfg.Cluster.DBPath,
+		Namespace:     cfg.Cluster.Namespace,
+		EncryptionKey: cfg.Cluster.EncryptionKey,
 	}, zapLogger)
 	if err != nil {
 		zapLogger.Fatal("Failed to create notification store", zap.Error(err))

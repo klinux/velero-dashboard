@@ -24,6 +24,9 @@ type StoreConfig struct {
 	StorageType string // "auto", "kubernetes", "sqlite"
 	DBPath      string // For SQLite
 	Namespace   string // For Kubernetes
+	// EncryptionKey encrypts webhook URLs at rest in SQLite (CLUSTER_ENCRYPTION_KEY).
+	// The Kubernetes store keeps URLs in a Secret and ignores it.
+	EncryptionKey string
 }
 
 // NewStore creates a notification store based on the storage type.
@@ -45,7 +48,7 @@ func NewStore(cfg StoreConfig, logger *zap.Logger) (Store, error) {
 		if dbPath == "" {
 			dbPath = "./webhooks.db"
 		}
-		return NewSQLiteStore(dbPath, logger)
+		return NewSQLiteStore(dbPath, cfg.EncryptionKey, logger)
 	default:
 		return nil, fmt.Errorf("unknown notification storage type: %s", storageType)
 	}
