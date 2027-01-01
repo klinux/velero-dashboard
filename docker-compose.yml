@@ -26,6 +26,7 @@ services:
       # - OIDC_DEFAULT_ROLE=viewer
     volumes:
       - ~/.kube/config:/root/.kube/config:ro
+      - backend-data:/data
 
   frontend:
     build:
@@ -37,3 +38,6 @@ services:
       - BACKEND_URL=http://backend:8080
     depends_on:
       - backend
+
+volumes:
+  backend-data:
