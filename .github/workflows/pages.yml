@@ -1,0 +1,55 @@
+name: Landing Page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'images/**'
+      - 'frontend/public/favicon.svg'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Shared with the Helm index update in release.yml: both push to gh-pages.
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish landing page to gh-pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Checkout gh-pages branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: gh-pages
+          path: gh-pages
+
+      - name: Copy site files
+        run: |
+          # index.yaml (the Helm repository index) is left untouched.
+          cp site/index.html gh-pages/index.html
+          cp frontend/public/favicon.svg gh-pages/favicon.svg
+          mkdir -p gh-pages/images
+          cp images/*.png gh-pages/images/
+          # Serve files as-is, without a Jekyll build
+          touch gh-pages/.nojekyll
+
+      - name: Push to gh-pages
+        working-directory: gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --staged --quiet && echo "No changes" && exit 0
+          git commit -m "Update landing page from ${GITHUB_SHA::7}"
+          git push origin gh-pages
