@@ -68,6 +68,7 @@ ingress:
 
 env:
   SERVER_ALLOWED_ORIGINS: "http://localhost:3000"
+  FRONTEND_URL: ""
 
 auth:
   mode: "none"           # none, basic, oidc

@@ -33,6 +33,10 @@ spec:
               value: "{{ .Values.velero.namespace }}"
             - name: SERVER_ALLOWED_ORIGINS
               value: "{{ .Values.env.SERVER_ALLOWED_ORIGINS }}"
+            {{- if .Values.env.FRONTEND_URL }}
+            - name: FRONTEND_URL
+              value: "{{ .Values.env.FRONTEND_URL }}"
+            {{- end }}
             - name: AUTH_MODE
               value: "{{ .Values.auth.mode }}"
             {{- if .Values.auth.jwtSecret }}

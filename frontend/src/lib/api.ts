@@ -50,7 +50,12 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
       localStorage.removeItem("velero_token");
       localStorage.removeItem("velero_username");
       localStorage.removeItem("velero_role");
-      window.location.href = "/login";
+      if (
+        window.location.pathname !== "/login" &&
+        window.location.pathname !== "/auth/callback"
+      ) {
+        window.location.href = "/login";
+      }
     }
     throw new Error("Session expired");
   }
@@ -129,7 +134,12 @@ export const getBackupLogs = async (
       localStorage.removeItem("velero_token");
       localStorage.removeItem("velero_username");
       localStorage.removeItem("velero_role");
-      window.location.href = "/login";
+      if (
+        window.location.pathname !== "/login" &&
+        window.location.pathname !== "/auth/callback"
+      ) {
+        window.location.href = "/login";
+      }
     }
     throw new Error("Session expired");
   }
@@ -183,7 +193,12 @@ export const getRestoreLogs = async (
       localStorage.removeItem("velero_token");
       localStorage.removeItem("velero_username");
       localStorage.removeItem("velero_role");
-      window.location.href = "/login";
+      if (
+        window.location.pathname !== "/login" &&
+        window.location.pathname !== "/auth/callback"
+      ) {
+        window.location.href = "/login";
+      }
     }
     throw new Error("Session expired");
   }
