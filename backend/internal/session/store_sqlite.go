@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"sync"
+	"time"
 
 	_ "modernc.org/sqlite" // pure Go: the release image is built with CGO_ENABLED=0
 )
@@ -13,10 +16,16 @@ import (
 // SQLite database.
 type SQLiteStore struct {
 	db *sql.DB
+	// Serialises writers in this process; other processes sharing the file
+	// are serialised by BEGIN IMMEDIATE.
+	mu sync.Mutex
 }
 
 func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// _txlock=immediate: transactions take the write lock up front. With the
+	// default deferred BEGIN, two read-then-write transactions on a WAL
+	// database can fail with SQLITE_BUSY_SNAPSHOT (517) instead of waiting.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -54,7 +63,32 @@ func load(ctx context.Context, q queryer) (State, error) {
 	return st, nil
 }
 
+// Update runs the read-modify-write in one immediate transaction, retrying
+// the whole transaction if the database stays busy.
 func (s *SQLiteStore) Update(ctx context.Context, mutate func(*State)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		if err = s.update(ctx, mutate); err == nil || !isBusy(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 50 * time.Millisecond):
+		}
+	}
+	return err
+}
+
+func isBusy(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
+}
+
+func (s *SQLiteStore) update(ctx context.Context, mutate func(*State)) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
