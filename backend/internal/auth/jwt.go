@@ -17,11 +17,13 @@ type Claims struct {
 	Username string `json:"username"`
 	Email    string `json:"email,omitempty"`
 	Role     string `json:"role"`
-	// SessionID and SessionIssuedAt are set on WebSocket tickets: the ID (jti)
-	// and issue time of the session the ticket was issued for, so a ticket is
-	// revoked exactly when its session is (see TicketSession).
-	SessionID       string           `json:"sid,omitempty"`
-	SessionIssuedAt *jwt.NumericDate `json:"siat,omitempty"`
+	// SessionID, SessionIssuedAt and SessionExpiresAt are set on WebSocket
+	// tickets: the ID (jti), issue and expiry time of the session the ticket
+	// was issued for, so a ticket, and the socket it opens, is revoked and
+	// expires exactly when its session does (see TicketSession).
+	SessionID        string           `json:"sid,omitempty"`
+	SessionIssuedAt  *jwt.NumericDate `json:"siat,omitempty"`
+	SessionExpiresAt *jwt.NumericDate `json:"sexp,omitempty"`
 }
 
 // JWTManager handles JWT token generation and validation.
@@ -132,14 +134,13 @@ func (m *JWTManager) GenerateWSTicket(user UserInfo, session *Claims) (string, e
 		claims.Subject = session.Subject
 		claims.SessionID = session.ID
 		claims.SessionIssuedAt = session.IssuedAt
+		claims.SessionExpiresAt = session.ExpiresAt
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }
 
-// TicketSession returns, from a WebSocket ticket, the identity of the session
-// it was issued for: the fields revocation checks, with the session's own
-// issue time rather than the ticket's. It returns nil if the ticket doesn't
-// name a session, so such tickets can be refused.
+// TicketSession returns the session identity used to check an open socket.
+// It returns nil if the ticket doesn't identify a session.
 func (c *Claims) TicketSession() *Claims {
 	if c.SessionID == "" || c.SessionIssuedAt == nil {
 		return nil
@@ -148,6 +149,12 @@ func (c *Claims) TicketSession() *Claims {
 	owner.ID = c.SessionID
 	owner.Subject = c.Subject
 	owner.IssuedAt = c.SessionIssuedAt
+	owner.ExpiresAt = c.SessionExpiresAt
+	if owner.ExpiresAt == nil {
+		// v1.4.0 tickets lack sexp. Their required exp is capped at the
+		// session expiry, so it safely bounds the socket during an upgrade.
+		owner.ExpiresAt = c.ExpiresAt
+	}
 	return owner
 }
 

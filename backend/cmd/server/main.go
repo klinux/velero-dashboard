@@ -127,6 +127,8 @@ func main() {
 		defer func() { _ = sessionStore.Close() }()
 		revocations := auth.NewRevocations(ctx, sessionStore, zapLogger)
 		sessions = auth.NewSessions(jwtMgr, revocations, cfg.Auth.CookieSecure, cfg.Auth.FrontendURL, zapLogger)
+		// Sockets opened before a logout or revocation are closed too.
+		go hub.RunSessionChecks(ctx, ws.SessionCheckInterval)
 	}
 	authProvider, err := initAuthProvider(cfg.Auth, sessions, zapLogger)
 	if err != nil {
@@ -341,9 +343,12 @@ func main() {
 			// The ticket is revoked with the session it was issued for: same
 			// ID, subject, username and session start time as the REST check.
 			owner := ticket.TicketSession()
-			if owner == nil || sessions.SessionRevoked(owner) {
+			if owner == nil || !sessions.SessionActive(owner) {
 				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
 			}
+			// Re-checked while the socket is open: it is closed once the
+			// session is revoked or expires.
+			c.Locals(handler.SessionCheckLocal, ws.SessionCheck(func() bool { return sessions.SessionActive(owner) }))
 		}
 		return c.Next()
 	})

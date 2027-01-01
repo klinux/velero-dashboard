@@ -161,3 +161,25 @@ func TestRevocationsDuringFirstLoadDontRace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Open WebSockets are re-checked with SessionActive: it must turn false when
+// the session is revoked or expires.
+func TestSessionActive(t *testing.T) {
+	env := newTestEnv(t)
+	live := claimsAt("live", "alice", time.Now())
+	live.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Hour))
+	if !env.sessions.SessionActive(live) {
+		t.Fatal("a valid session should be active")
+	}
+	expired := claimsAt("old", "alice", time.Now().Add(-2*time.Hour))
+	expired.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Second))
+	if env.sessions.SessionActive(expired) {
+		t.Error("an expired session should not be active")
+	}
+	if err := env.sessions.revocations.RevokeSession(t.Context(), "live", live.ExpiresAt.Time); err != nil {
+		t.Fatal(err)
+	}
+	if env.sessions.SessionActive(live) {
+		t.Error("a revoked session should not be active")
+	}
+}

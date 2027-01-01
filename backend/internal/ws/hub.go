@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
@@ -27,7 +28,17 @@ const (
 	// sendGrace is how long Broadcast waits on a full queue before treating
 	// the client as stuck and disconnecting it.
 	sendGrace = 1 * time.Second
+	// SessionCheckInterval is how often open connections are checked against
+	// their session, so a revoked or expired session loses its socket within
+	// this delay (plus, for a revocation made on another replica, the
+	// revocation list's refresh delay).
+	SessionCheckInterval = 5 * time.Second
 )
+
+// SessionCheck reports whether the session a connection was opened with is
+// still valid (not revoked, not expired). nil means the connection isn't tied
+// to a session (auth disabled).
+type SessionCheck func() bool
 
 // Client is one WebSocket connection. All writes to conn happen in its own
 // writer goroutine: gorilla/fasthttp websockets panic on concurrent writes,
@@ -38,6 +49,7 @@ type Client struct {
 	done      chan struct{}
 	writerOut chan struct{}
 	closeOnce sync.Once
+	active    SessionCheck
 
 	// mu guards released. After Unregister the handler returns and the
 	// websocket library recycles conn for another connection, so nothing may
@@ -60,10 +72,13 @@ func NewHub(logger *zap.Logger) *Hub {
 	}
 }
 
-// Register adds a connection and starts its writer goroutine.
-func (h *Hub) Register(conn *websocket.Conn) *Client {
+// Register adds a connection and starts its writer goroutine. active, if not
+// nil, is checked every SessionCheckInterval (see RunSessionChecks) and the
+// connection is dropped once it returns false.
+func (h *Hub) Register(conn *websocket.Conn, active SessionCheck) *Client {
 	c := &Client{
 		conn:      conn,
+		active:    active,
 		send:      make(chan []byte, sendBuffer),
 		done:      make(chan struct{}),
 		writerOut: make(chan struct{}),
@@ -186,6 +201,41 @@ func (h *Hub) Broadcast(event interface{}) {
 		}
 		timer.Stop()
 	}
+}
+
+// RunSessionChecks drops, every interval until ctx is done, the connections
+// whose session was revoked or expired after the socket was opened.
+func (h *Hub) RunSessionChecks(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.CheckSessions()
+		}
+	}
+}
+
+// CheckSessions drops every connection whose session is no longer valid and
+// returns how many were dropped.
+func (h *Hub) CheckSessions() int {
+	h.mu.RLock()
+	var ended []*Client
+	for c := range h.clients {
+		if c.active != nil && !c.active() {
+			ended = append(ended, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range ended {
+		h.drop(c)
+	}
+	if len(ended) > 0 {
+		h.logger.Info("Closed WebSocket connections of revoked or expired sessions", zap.Int("count", len(ended)))
+	}
+	return len(ended)
 }
 
 // ClientCount returns the number of connected clients.

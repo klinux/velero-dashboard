@@ -32,7 +32,8 @@ The dashboard supports three auth modes configured via the `AUTH_MODE` environme
 - **API clients.** Scripts get a Bearer token from `POST /api/auth/token` (Basic mode, same credentials, no cookie set) and send `Authorization: Bearer <token>`. They need no CSRF token. The browser login never returns the token. Don't send a session cookie together with a Bearer token: the cookie takes precedence and its CSRF rule then applies. Revocation applies to API tokens too.
 - **Upgrading.** Sessions from versions before 1.4 have no session ID and are rejected, so users sign in again once after upgrading. Frontend and backend must be upgraded together.
 - **OIDC.** `OIDC_REDIRECT_URL` must be on the same host as the dashboard (e.g. `https://velero.example.com/api/auth/oidc/callback`), so that the browser sends the session cookie to the dashboard. This was already required for the login flow cookie.
-- **WebSocket.** WebSocket connections use a separate single-purpose ticket (30s lifetime, fetched from `/api/auth/ws-ticket`) in the URL, so the session token is never written to proxy or access logs. A ticket is not accepted by the REST API. It carries its session's ID, subject and start time, so it is refused exactly when the session would be, whether it was revoked alone, by user or for everyone. Sockets that are already open stay open until they reconnect.
+- **WebSocket.** The browser requests a single-purpose ticket from `/api/auth/ws-ticket` so the session token stays out of the WebSocket URL and access logs. Tickets last at most 30 seconds and cannot be used with the REST API. Each ticket carries the session ID, subject, start time and expiration. The server checks open sockets every 5 seconds and closes them when the session expires or is revoked. Revocations on another replica can take an additional 15 seconds to propagate. When the browser requests a new ticket, a `401` redirects it to login.
+- **Rolling upgrades from v1.4.0.** Older tickets omit the session expiration. An upgraded server accepts a valid older ticket and closes the socket on the first check after the ticket expires. The browser reconnects automatically if the session is still valid.
 - The frontend and the API send `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer` and related headers. Internal error details (Kubernetes API messages, database errors) are logged server-side and are not returned to clients.
 
 ## Basic Auth Setup
@@ -46,6 +47,8 @@ AUTH_MODE=basic
 AUTH_USERS="admin:$2a$10$...:admin,viewer:$2a$10$...:viewer"
 JWT_SECRET="your-secret-key"
 ```
+
+Hash every user with the same bcrypt cost (the `-C` value, 10 above). Logins for unknown usernames are checked against a hash at that cost, so they take as long as a wrong password for a real user and response times don't reveal which usernames exist. If the costs differ, the highest is used and the backend logs a warning at startup, because response times can then tell users apart.
 
 ## OIDC Setup
 
