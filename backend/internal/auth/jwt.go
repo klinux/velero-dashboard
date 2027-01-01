@@ -139,10 +139,8 @@ func (m *JWTManager) GenerateWSTicket(user UserInfo, session *Claims) (string, e
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }
 
-// TicketSession returns, from a WebSocket ticket, the identity of the session
-// it was issued for: the fields revocation checks, with the session's own
-// issue and expiry time rather than the ticket's. It returns nil if the ticket doesn't
-// name a session, so such tickets can be refused.
+// TicketSession returns the session identity used to check an open socket.
+// It returns nil if the ticket doesn't identify a session.
 func (c *Claims) TicketSession() *Claims {
 	if c.SessionID == "" || c.SessionIssuedAt == nil {
 		return nil
@@ -152,6 +150,11 @@ func (c *Claims) TicketSession() *Claims {
 	owner.Subject = c.Subject
 	owner.IssuedAt = c.SessionIssuedAt
 	owner.ExpiresAt = c.SessionExpiresAt
+	if owner.ExpiresAt == nil {
+		// v1.4.0 tickets lack sexp. Their required exp is capped at the
+		// session expiry, so it safely bounds the socket during an upgrade.
+		owner.ExpiresAt = c.ExpiresAt
+	}
 	return owner
 }
 

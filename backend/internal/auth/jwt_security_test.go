@@ -168,3 +168,25 @@ func TestWSTicketCarriesSessionExpiry(t *testing.T) {
 		t.Errorf("owner expiry = %v, want the session's %v", owner.ExpiresAt, sess.ExpiresAt)
 	}
 }
+
+func TestLegacyWSTicketBoundsOpenSocketLifetime(t *testing.T) {
+	// A v1.4.0 ticket has exp but no sexp. Model a socket that opened
+	// while the ticket was valid and is now due for a session check.
+	now := time.Now()
+	ticket := &Claims{
+		SessionID:       "legacy-session",
+		SessionIssuedAt: jwt.NewNumericDate(now.Add(-time.Hour)),
+	}
+	ticket.ExpiresAt = jwt.NewNumericDate(now.Add(-time.Second))
+
+	owner := ticket.TicketSession()
+	if owner == nil {
+		t.Fatal("a legacy ticket must still identify its session")
+	}
+	if owner.ExpiresAt == nil || !owner.ExpiresAt.Equal(ticket.ExpiresAt.Time) {
+		t.Fatal("a legacy socket must use the ticket expiry as its deadline")
+	}
+	if newTestEnv(t).sessions.SessionActive(owner) {
+		t.Error("a legacy socket must close after the ticket expires")
+	}
+}
