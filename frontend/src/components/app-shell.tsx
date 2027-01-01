@@ -22,7 +22,8 @@ import { ClusterSelector } from "./cluster-selector";
 import { useWebSocket } from "@/hooks/use-ws";
 import { useClusterAutoSelect } from "@/hooks/use-cluster-auto-select";
 import { useAuthStore } from "@/lib/auth";
-import { logoutSession } from "@/lib/api";
+import { ApiError, logoutSession } from "@/lib/api";
+import { notifications } from "@mantine/notifications";
 import { useRouter, usePathname } from "next/navigation";
 import { useClusterStore } from "@/lib/cluster";
 import { useEffect } from "react";
@@ -67,8 +68,29 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   useClusterAutoSelect();
 
   const handleLogout = async () => {
-    // Revoke the session server-side; sign out locally even if that fails.
-    await logoutSession().catch(() => undefined);
+    try {
+      await logoutSession();
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 503) {
+        // The server cleared the cookie and enforces the sign-out, but could
+        // not save it yet (it retries). Sign out here and say so.
+        notifications.show({
+          color: "yellow",
+          title: "Signed out on this device",
+          message: "The server could not confirm the sign-out everywhere yet; it will retry.",
+        });
+      } else if (status !== 401) {
+        // No answer from the server: the session may still be active.
+        notifications.show({
+          color: "red",
+          title: "Sign-out not confirmed",
+          message: "Could not reach the server, so your session may still be active. Try again.",
+        });
+        return;
+      }
+      // 401: the session was already gone.
+    }
     logout();
     router.push("/login");
   };

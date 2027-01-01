@@ -29,6 +29,15 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// Error from the API, with the HTTP status (0 when the request never got a
+// response, e.g. the backend is unreachable).
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 // Sends a request with the session cookie. State-changing requests also carry
 // the session's CSRF token, which the backend requires for cookie sessions.
 async function request(path: string, init?: RequestInit): Promise<Response> {
@@ -41,11 +50,16 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     headers["X-CSRF-Token"] = csrfToken;
   }
 
-  const res = await fetch(`${API_BASE}/api${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api${path}`, {
+      ...init,
+      headers,
+      credentials: "include",
+    });
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : "Network error", 0);
+  }
 
   if (res.status === 401) {
     useAuthStore.getState().logout();
@@ -56,7 +70,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     ) {
       window.location.href = "/login";
     }
-    throw new Error("Session expired");
+    throw new ApiError("Session expired", 401);
   }
   return res;
 }
@@ -72,7 +86,7 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw new ApiError(body.error || `Request failed: ${res.status}`, res.status);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -84,7 +98,7 @@ async function fetchText(path: string): Promise<string> {
   const res = await request(path);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(text || `Failed to fetch logs: ${res.statusText}`);
+    throw new ApiError(text || `Failed to fetch logs: ${res.statusText}`, res.status);
   }
   return res.text();
 }

@@ -168,6 +168,14 @@ describe("Cluster API", () => {
       expect(mockFetch.mock.calls[1][1].headers).toMatchObject({ "X-CSRF-Token": "csrf-123" });
     });
 
+    it("reports the HTTP status, or 0 when the server is unreachable", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "retry" }) });
+      await expect(listClusters()).rejects.toMatchObject({ name: "ApiError", status: 503, message: "retry" });
+
+      mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(listClusters()).rejects.toMatchObject({ name: "ApiError", status: 0 });
+    });
+
     it("clears the signed-in user on 401", async () => {
       useAuthStore.getState().setAuth("alice", "admin", "csrf-123");
       mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
