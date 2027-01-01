@@ -10,7 +10,7 @@
 | GET | `/api/auth/oidc/callback` | Public | OIDC callback |
 | GET | `/api/auth/me` | Viewer+ | Current user, plus `csrfToken` for cookie sessions |
 | POST | `/api/auth/logout` | Viewer+ | Revoke the current session and clear the cookie |
-| POST | `/api/auth/sessions/revoke` | Admin | Sign out one identity (`{"subject": "..."}`), a display name (`{"username": "..."}`) or everyone (`{"all": true}`) |
+| POST | `/api/auth/sessions/revoke` | Admin | Sign out one identity (`{"subject": "..."}`), a display name (`{"username": "..."}`) or everyone (`{"all": true}`). `204`, or `503` with `code: REVOCATION_PENDING` if it is enforced but not saved yet |
 | GET | `/api/auth/ws-ticket` | Viewer+ | Short-lived (30s) ticket for opening `/ws` |
 | GET | `/api/clusters` | Viewer+ | List all clusters |
 | GET | `/api/clusters/:id` | Viewer+ | Get cluster details |
@@ -46,4 +46,4 @@
 
 **Authentication:** browsers use the `velero_session` cookie and send `X-CSRF-Token` on `POST`/`PATCH`/`DELETE`; scripts get a token from `/api/auth/token` and send `Authorization: Bearer <token>` instead (no CSRF token needed). See [Authentication](authentication.md#sessions-websocket-and-headers).
 
-**Errors:** error responses are JSON with an `error` message and, where a client must act on it, a `code`: `SESSIONS_UNAVAILABLE` (`503`, the backend hasn't read its revocation list yet; retry after `Retry-After`) and `REVOCATION_PENDING` (`503` from `/api/auth/logout`, signed out but not saved yet). A `503` without a `code` did not come from the backend.
+**Errors:** error responses are JSON with an `error` message and, where a client must act on it, a `code`: `SESSIONS_UNAVAILABLE` (`503`, the backend hasn't read its revocation list yet; retry after `Retry-After`) and `REVOCATION_PENDING` (`503` from `/api/auth/logout` or `/api/auth/sessions/revoke`, signed out but not saved yet). A `503` without a `code` did not come from the backend.

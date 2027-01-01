@@ -43,7 +43,8 @@ export class ApiError extends Error {
 
 // Error codes sent by the backend in the JSON "code" field.
 export const ERROR_CODES = {
-  // Logout: cookie cleared and session refused, revocation still being saved.
+  // Logout or admin revocation: enforced by the replica that answered, but
+  // not saved yet (the backend retries), so other replicas may lag.
   REVOCATION_PENDING: "REVOCATION_PENDING",
   // The backend can't check sessions yet; retry shortly.
   SESSIONS_UNAVAILABLE: "SESSIONS_UNAVAILABLE",
@@ -157,6 +158,16 @@ export function classifyLogoutError(err: unknown): LogoutFailure {
   if (err.status === 503 && err.code === ERROR_CODES.REVOCATION_PENDING) return "pending";
   return "unconfirmed";
 }
+
+// Admin: sign out sessions, of one user (by stable subject or by username)
+// or of everyone. Sessions started after this keep working.
+export type RevokeSessionsTarget = { subject: string } | { username: string } | { all: true };
+
+export const revokeSessions = (target: RevokeSessionsTarget) =>
+  fetchJSON<void>("/auth/sessions/revoke", {
+    method: "POST",
+    body: JSON.stringify(target),
+  });
 
 // Short-lived ticket used only to open the WebSocket connection.
 export const getWSTicket = () =>
