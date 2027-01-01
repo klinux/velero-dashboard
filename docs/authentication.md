@@ -32,7 +32,7 @@ The dashboard supports three auth modes configured via the `AUTH_MODE` environme
 - **API clients.** Scripts get a Bearer token from `POST /api/auth/token` (Basic mode, same credentials, no cookie set) and send `Authorization: Bearer <token>`. They need no CSRF token. The browser login never returns the token. Don't send a session cookie together with a Bearer token: the cookie takes precedence and its CSRF rule then applies. Revocation applies to API tokens too.
 - **Upgrading.** Sessions from versions before 1.4 have no session ID and are rejected, so users sign in again once after upgrading. Frontend and backend must be upgraded together.
 - **OIDC.** `OIDC_REDIRECT_URL` must be on the same host as the dashboard (e.g. `https://velero.example.com/api/auth/oidc/callback`), so that the browser sends the session cookie to the dashboard. This was already required for the login flow cookie.
-- **WebSocket.** WebSocket connections use a separate single-purpose ticket (30s lifetime, fetched from `/api/auth/ws-ticket`) in the URL, so the session token is never written to proxy or access logs. A ticket is not accepted by the REST API. It carries its session's ID, subject and start time, so it is refused exactly when the session would be, whether it was revoked alone, by user or for everyone. Sockets that are already open stay open until they reconnect.
+- **WebSocket.** WebSocket connections use a separate single-purpose ticket (30s lifetime, fetched from `/api/auth/ws-ticket`) in the URL, so the session token is never written to proxy or access logs. A ticket is not accepted by the REST API. It carries its session's ID, subject and start time, so it is refused exactly when the session would be, whether it was revoked alone, by user or for everyone. Sockets that are already open are checked every 5 seconds and closed once their session is revoked or expires. A revocation made on another replica takes up to 15 seconds more to arrive. The browser then asks for a new ticket, gets `401` and goes to the login page.
 - The frontend and the API send `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer` and related headers. Internal error details (Kubernetes API messages, database errors) are logged server-side and are not returned to clients.
 
 ## Basic Auth Setup
@@ -46,6 +46,8 @@ AUTH_MODE=basic
 AUTH_USERS="admin:$2a$10$...:admin,viewer:$2a$10$...:viewer"
 JWT_SECRET="your-secret-key"
 ```
+
+Hash every user with the same bcrypt cost (the `-C` value, 10 above). Logins for unknown usernames are checked against a hash at that cost, so they take as long as a wrong password for a real user and response times don't reveal which usernames exist. If the costs differ, the highest is used and the backend logs a warning at startup, because response times can then tell users apart.
 
 ## OIDC Setup
 
