@@ -45,3 +45,5 @@
 **Note:** All Velero resource endpoints accept an optional `?cluster=<id>` query parameter. If omitted, the default cluster is used (for backward compatibility).
 
 **Authentication:** browsers use the `velero_session` cookie and send `X-CSRF-Token` on `POST`/`PATCH`/`DELETE`; scripts get a token from `/api/auth/token` and send `Authorization: Bearer <token>` instead (no CSRF token needed). See [Authentication](authentication.md#sessions-websocket-and-headers).
+
+**Errors:** error responses are JSON with an `error` message and, where a client must act on it, a `code`: `SESSIONS_UNAVAILABLE` (`503`, the backend hasn't read its revocation list yet; retry after `Retry-After`) and `REVOCATION_PENDING` (`503` from `/api/auth/logout`, signed out but not saved yet). A `503` without a `code` did not come from the backend.
