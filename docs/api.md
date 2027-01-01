@@ -4,10 +4,12 @@
 |--------|------|------|-------------|
 | GET | `/healthz` | Public | Health check |
 | GET | `/api/auth/config` | Public | Auth mode configuration |
-| POST | `/api/auth/login` | Public | Basic auth login |
+| POST | `/api/auth/login` | Public | Basic auth login: sets the session cookie, returns `csrfToken` |
 | GET | `/api/auth/oidc/login` | Public | OIDC login redirect |
 | GET | `/api/auth/oidc/callback` | Public | OIDC callback |
-| GET | `/api/auth/me` | Viewer+ | Current user info |
+| GET | `/api/auth/me` | Viewer+ | Current user, plus `csrfToken` for cookie sessions |
+| POST | `/api/auth/logout` | Viewer+ | Revoke the current session and clear the cookie |
+| POST | `/api/auth/sessions/revoke` | Admin | Sign out a user (`{"username": "bob"}`) or everyone (`{"all": true}`) |
 | GET | `/api/auth/ws-ticket` | Viewer+ | Short-lived (30s) ticket for opening `/ws` |
 | GET | `/api/clusters` | Viewer+ | List all clusters |
 | GET | `/api/clusters/:id` | Viewer+ | Get cluster details |
@@ -40,3 +42,5 @@
 | WS | `/ws?ticket=<ticket>` | Ticket | Real-time events (tagged with cluster ID). The ticket comes from `/api/auth/ws-ticket`; the session token is not accepted in the URL, so it never ends up in proxy or access logs |
 
 **Note:** All Velero resource endpoints accept an optional `?cluster=<id>` query parameter. If omitted, the default cluster is used (for backward compatibility).
+
+**Authentication:** browsers use the `velero_session` cookie and send `X-CSRF-Token` on `POST`/`PATCH`/`DELETE`; scripts can use `Authorization: Bearer <token>` instead (no CSRF token needed). See [Authentication](authentication.md#sessions-websocket-and-headers).

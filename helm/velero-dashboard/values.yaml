@@ -109,7 +109,10 @@ auth:
   # keys JWT_SECRET, AUTH_USERS and OIDC_CLIENT_SECRET.
   existingSecret: ""
   jwtSecret: ""          # auto-generated once and kept across upgrades if empty
-  jwtExpiration: "24h"
+  jwtExpiration: "24h"    # session lifetime
+  # Secure flag on the session cookie: auto (HTTPS requests or an https
+  # FRONTEND_URL), true or false. Set true when TLS ends at the ingress.
+  cookieSecure: "auto"
   users: ""              # basic mode: "user:bcrypt_hash:role,..."
   oidc:
     issuer: ""
