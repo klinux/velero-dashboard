@@ -3,7 +3,7 @@ replicaCount: 1
 backend:
   image:
     repository: klinux/velero-dashboard-backend
-    tag: latest
+    tag: ""  # defaults to the chart appVersion; avoid "latest" (mutable, not reproducible)
     pullPolicy: IfNotPresent
   port: 8080
   resources:
@@ -17,7 +17,7 @@ backend:
 frontend:
   image:
     repository: klinux/velero-dashboard-frontend
-    tag: latest
+    tag: ""  # defaults to the chart appVersion; avoid "latest" (mutable, not reproducible)
     pullPolicy: IfNotPresent
   port: 3000
   resources:
