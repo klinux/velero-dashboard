@@ -7,13 +7,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/mattn/go-sqlite3"
+	_ "github.com/mattn/go-sqlite3"
 	"go.uber.org/zap"
 )
 
@@ -77,9 +77,11 @@ func initSQLiteSchema(db *sql.DB) error {
 	return err
 }
 
+// isUniqueViolation matches on the message rather than sqlite3.Error codes:
+// the release image is built with CGO_ENABLED=0, where go-sqlite3 is a stub
+// that does not define those symbols.
 func isUniqueViolation(err error) bool {
-	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
 func setupCipher(key string, logger *zap.Logger) (cipher.AEAD, error) {
