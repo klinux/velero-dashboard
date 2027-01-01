@@ -250,7 +250,7 @@ func (h *CrossClusterHandler) CreateCrossClusterRestore(c *fiber.Ctx) error {
 			zap.String("target", req.TargetClusterID),
 			zap.String("backup", req.BackupName),
 			zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to create restore: " + err.Error()})
+		return apiError(c, err, "Failed to create restore")
 	}
 
 	h.logger.Info("Cross-cluster restore created",

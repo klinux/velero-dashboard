@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -54,3 +55,6 @@ func isInCluster() bool {
 	_, err := rest.InClusterConfig()
 	return err == nil
 }
+
+// ErrClusterExists is returned when a cluster with the same name exists.
+var ErrClusterExists = errors.New("a cluster with this name already exists")

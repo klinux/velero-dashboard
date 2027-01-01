@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/adaptor/v2"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
@@ -50,9 +51,10 @@ func main() {
 
 	// Initialize notification store (reuses same storage type)
 	notifStore, err := notification.NewStore(notification.StoreConfig{
-		StorageType: cfg.Cluster.StorageType,
-		DBPath:      cfg.Cluster.DBPath,
-		Namespace:   cfg.Cluster.Namespace,
+		StorageType:   cfg.Cluster.StorageType,
+		DBPath:        cfg.Cluster.DBPath,
+		Namespace:     cfg.Cluster.Namespace,
+		EncryptionKey: cfg.Cluster.EncryptionKey,
 	}, zapLogger)
 	if err != nil {
 		zapLogger.Fatal("Failed to create notification store", zap.Error(err))
@@ -136,6 +138,11 @@ func main() {
 	}
 
 	app.Use(recover.New())
+	// Security headers on API responses (nosniff, no framing, no referrer, ...).
+	app.Use(helmet.New(helmet.Config{
+		XFrameOptions:         "DENY",
+		ContentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'",
+	}))
 	app.Use(logger.New())
 	app.Use(middleware.NewCORS(cfg.Server.AllowedOrigins))
 	app.Use(middleware.NewMetrics())
@@ -193,6 +200,22 @@ func main() {
 	api := app.Group("/api", authProvider.Middleware())
 
 	// Viewer-level routes (any authenticated user)
+
+	// Short-lived ticket for opening the WebSocket (see JWTManager.GenerateWSTicket).
+	api.Get("/auth/ws-ticket", func(c *fiber.Ctx) error {
+		user := auth.GetUser(c)
+		if user == nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
+		}
+		ticket, err := jwtMgr.GenerateWSTicket(*user)
+		if err != nil {
+			zapLogger.Error("Failed to generate WebSocket ticket", zap.Error(err))
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate ticket"})
+		}
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		return c.JSON(fiber.Map{"ticket": ticket})
+	})
+
 	api.Get("/dashboard/stats", handlers.Dashboard.Stats)
 
 	api.Get("/backups", handlers.Backup.List)
@@ -259,11 +282,13 @@ func main() {
 		if !wsOriginAllowed(c.Get(fiber.HeaderOrigin), string(c.Request().Host()), allowedOrigins) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "origin not allowed"})
 		}
-		// Browsers can't set headers on WebSocket requests, so the JWT comes
-		// as the "token" query parameter.
+		// Browsers can't set headers on WebSocket requests, so the credential
+		// goes in the URL. Only short-lived tickets from /api/auth/ws-ticket are
+		// accepted here, never the session token, so access logs don't end up
+		// holding reusable credentials.
 		if authProvider.Mode() != "none" {
-			if _, err := jwtMgr.Validate(c.Query("token")); err != nil {
-				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired token"})
+			if _, err := jwtMgr.ValidateWSTicket(c.Query("ticket")); err != nil {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
 			}
 		}
 		return c.Next()

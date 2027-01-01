@@ -16,21 +16,75 @@ import (
 type SQLiteStore struct {
 	db     *sql.DB
 	logger *zap.Logger
+	cipher *urlCipher // nil: URLs stored in plaintext
 }
 
-// NewSQLiteStore creates a new SQLite notification store.
-func NewSQLiteStore(dbPath string, logger *zap.Logger) (*SQLiteStore, error) {
+// NewSQLiteStore creates a new SQLite notification store. When encryptionKey
+// is set, webhook URLs (which usually embed a secret token) are encrypted at
+// rest with AES-256-GCM, and existing plaintext rows are encrypted on startup.
+func NewSQLiteStore(dbPath string, encryptionKey string, logger *zap.Logger) (*SQLiteStore, error) {
+	c, err := newURLCipher(encryptionKey)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		logger.Warn("CLUSTER_ENCRYPTION_KEY is not set: webhook URLs are stored in plaintext in SQLite")
+	}
+
 	db, err := sql.Open("sqlite3", dbPath+"?_journal=WAL&_timeout=5000")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
-	s := &SQLiteStore{db: db, logger: logger}
+	s := &SQLiteStore{db: db, logger: logger, cipher: c}
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("failed to run migrations: %w", err)
 	}
+	if err := s.encryptLegacyURLs(); err != nil {
+		return nil, fmt.Errorf("failed to encrypt existing webhook URLs: %w", err)
+	}
 
 	return s, nil
+}
+
+// encryptLegacyURLs encrypts rows written in plaintext before a key was set.
+func (s *SQLiteStore) encryptLegacyURLs() error {
+	if s.cipher == nil {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT id, url FROM webhooks`)
+	if err != nil {
+		return err
+	}
+	pending := map[string]string{}
+	for rows.Next() {
+		var id, url string
+		if err := rows.Scan(&id, &url); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if !isEncryptedURL(url) {
+			pending[id] = url
+		}
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for id, url := range pending {
+		sealed, err := s.cipher.seal(url)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`UPDATE webhooks SET url = ? WHERE id = ?`, sealed, id); err != nil {
+			return err
+		}
+	}
+	if len(pending) > 0 {
+		s.logger.Info("Encrypted existing webhook URLs", zap.Int("count", len(pending)))
+	}
+	return nil
 }
 
 func (s *SQLiteStore) migrate() error {
@@ -61,9 +115,14 @@ func (s *SQLiteStore) Create(_ context.Context, req CreateWebhookRequest) (*Webh
 		return nil, fmt.Errorf("failed to marshal events: %w", err)
 	}
 
+	storedURL, err := s.cipher.seal(req.URL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt webhook URL: %w", err)
+	}
+
 	_, err = s.db.Exec(
 		`INSERT INTO webhooks (id, name, type, url, events, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, req.Name, string(req.Type), req.URL, string(eventsJSON), req.Enabled, now.Format(time.RFC3339), now.Format(time.RFC3339),
+		id, req.Name, string(req.Type), storedURL, string(eventsJSON), req.Enabled, now.Format(time.RFC3339), now.Format(time.RFC3339),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert webhook: %w", err)
@@ -119,8 +178,12 @@ func (s *SQLiteStore) Update(_ context.Context, id string, req UpdateWebhookRequ
 		args = append(args, string(*req.Type))
 	}
 	if req.URL != nil {
+		storedURL, err := s.cipher.seal(*req.URL)
+		if err != nil {
+			return fmt.Errorf("failed to encrypt webhook URL: %w", err)
+		}
 		sets = append(sets, "url = ?")
-		args = append(args, *req.URL)
+		args = append(args, storedURL)
 	}
 	if req.Events != nil {
 		eventsJSON, _ := json.Marshal(req.Events)
@@ -188,9 +251,9 @@ func (s *SQLiteStore) scanWebhookRow(rows *sql.Rows) (*WebhookConfig, error) {
 
 func (s *SQLiteStore) scan(sc scanner) (*WebhookConfig, error) {
 	var (
-		wh                                              WebhookConfig
-		whType, eventsJSON, createdAt, updatedAt        string
-		lastSentAt, lastStatus, lastError               sql.NullString
+		wh                                       WebhookConfig
+		whType, eventsJSON, createdAt, updatedAt string
+		lastSentAt, lastStatus, lastError        sql.NullString
 	)
 
 	err := sc.Scan(&wh.ID, &wh.Name, &whType, &wh.URL, &eventsJSON, &wh.Enabled, &createdAt, &updatedAt, &lastSentAt, &lastStatus, &lastError)
@@ -198,6 +261,9 @@ func (s *SQLiteStore) scan(sc scanner) (*WebhookConfig, error) {
 		return nil, err
 	}
 
+	if wh.URL, err = s.cipher.open(wh.URL); err != nil {
+		return nil, err
+	}
 	wh.Type = WebhookType(whType)
 	_ = json.Unmarshal([]byte(eventsJSON), &wh.Events)
 	wh.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)

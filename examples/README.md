@@ -40,10 +40,13 @@ gcloud container clusters get-credentials CLUSTER_NAME --zone ZONE --project PRO
 
 **What it does:**
 1. Creates a service account in the specified namespace
-2. Creates a ClusterRole with Velero permissions
+2. Creates a namespaced Role limited to Velero resources in that namespace
 3. Binds the role to the service account
-4. Generates a long-lived token (10 years)
+4. Creates a token: a Secret-bound token by default (no expiry, revoke it by
+   deleting the Secret), or a time-bound token with `-d 720h`
 5. Outputs API server URL, token, and CA certificate
+
+The EKS script below works the same way and takes the same options.
 
 ### EKS (Amazon Elastic Kubernetes Service)
 
@@ -81,34 +84,37 @@ kubectl create serviceaccount $SA_NAME -n $NAMESPACE
 ### Step 2: Create RBAC Permissions
 
 ```bash
+# The dashboard only needs Velero resources in the Velero namespace, so use a
+# namespaced Role: a leaked token then cannot read pods, logs or Secrets.
 cat <<EOF | kubectl apply -f -
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: velero-dashboard
+  namespace: ${NAMESPACE}
 rules:
-# Velero resources
 - apiGroups: ["velero.io"]
-  resources: ["backups", "restores", "schedules", "backupstoragelocations", "volumesnapshotlocations"]
+  resources:
+  - backups
+  - restores
+  - schedules
+  - backupstoragelocations
+  - volumesnapshotlocations
+  - deletebackuprequests
+  - downloadrequests
+  - serverstatusrequests
+  - podvolumebackups
+  - podvolumerestores
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-- apiGroups: ["velero.io"]
-  resources: ["backups/status", "restores/status", "schedules/status"]
-  verbs: ["get", "list", "watch"]
-# Core resources
-- apiGroups: [""]
-  resources: ["pods", "pods/log"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: [""]
-  resources: ["namespaces", "persistentvolumes", "persistentvolumeclaims"]
-  verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: velero-dashboard
+  namespace: ${NAMESPACE}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: velero-dashboard
 subjects:
 - kind: ServiceAccount
@@ -117,7 +123,16 @@ subjects:
 EOF
 ```
 
-### Step 3: Create Token Secret
+### Step 3: Create a Token
+
+Either issue a time-bound token (preferred; the API server may cap the lifetime,
+so plan to rotate it):
+
+```bash
+TOKEN=$(kubectl create token ${SA_NAME} -n ${NAMESPACE} --duration 720h)
+```
+
+or create a Secret-bound token, which does not expire until the Secret is deleted:
 
 ```bash
 cat <<EOF | kubectl apply -f -
@@ -176,8 +191,8 @@ kubectl delete secret ${SA_NAME}-token -n ${NAMESPACE}
 
 ### Permission Denied Errors
 ```bash
-# Check ClusterRoleBinding
-kubectl get clusterrolebinding velero-dashboard -o yaml
+# Check the RoleBinding
+kubectl get rolebinding velero-dashboard -n ${NAMESPACE} -o yaml
 
 # Verify service account has correct permissions
 kubectl auth can-i list backups.velero.io --as=system:serviceaccount:${NAMESPACE}:${SA_NAME}
@@ -193,12 +208,12 @@ This is expected! GKE kubeconfigswith `gke-gcloud-auth-plugin` don't work in ser
 
 ## Security Best Practices
 
-1. **Principle of Least Privilege**: The example ClusterRole grants broad permissions for Velero resources. For production, consider creating a more restrictive role.
+1. **Principle of Least Privilege**: The scripts grant a namespaced Role on Velero resources only. Anyone holding the token can still create restores (which can recreate arbitrary resources) and delete backups, so treat it as a privileged credential.
 
-2. **Token Rotation**: Periodically rotate service account tokens:
+2. **Token Rotation**: Prefer time-bound tokens (`-d 720h`) and re-run the script before they expire. Secret-bound tokens never expire; rotate or revoke them by deleting the Secret:
    ```bash
    kubectl delete secret ${SA_NAME}-token -n ${NAMESPACE}
-   # Recreate the secret (Step 3)
+   # Re-run the script (or Step 3) and update the cluster in the dashboard
    ```
 
 3. **Network Security**:
@@ -210,41 +225,7 @@ This is expected! GKE kubeconfigswith `gke-gcloud-auth-plugin` don't work in ser
 
 5. **Multi-Tenancy**: If managing multiple teams:
    - Use separate namespaces for each team
-   - Create Role (not ClusterRole) with namespace-scoped permissions
-   - Use RoleBinding instead of ClusterRoleBinding
-
-## Example: Namespace-Scoped Permissions
-
-For a more secure setup with namespace-scoped access:
-
-```bash
-# Create role for single namespace
-cat <<EOF | kubectl apply -f -
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: velero-dashboard
-  namespace: ${NAMESPACE}
-rules:
-- apiGroups: ["velero.io"]
-  resources: ["backups", "restores", "schedules", "backupstoragelocations", "volumesnapshotlocations"]
-  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: velero-dashboard
-  namespace: ${NAMESPACE}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: velero-dashboard
-subjects:
-- kind: ServiceAccount
-  name: ${SA_NAME}
-  namespace: ${NAMESPACE}
-EOF
-```
+   - Create one service account and Role per Velero namespace
 
 ## Additional Resources
 

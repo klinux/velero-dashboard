@@ -36,6 +36,13 @@ func (s *GenericWebhookSender) Send(ctx context.Context, url string, event Notif
 	return sendJSON(ctx, url, payload)
 }
 
+// HTTPStatusError is returned when the webhook endpoint answers with an error.
+type HTTPStatusError struct{ StatusCode int }
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("webhook returned status %d", e.StatusCode)
+}
+
 func sendJSON(ctx context.Context, url string, payload interface{}) error {
 	if err := ValidateWebhookURL(url); err != nil {
 		return err
@@ -63,7 +70,7 @@ func sendJSON(ctx context.Context, url string, payload interface{}) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+		return &HTTPStatusError{StatusCode: resp.StatusCode}
 	}
 	return nil
 }

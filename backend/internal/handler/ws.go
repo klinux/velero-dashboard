@@ -16,17 +16,15 @@ func NewWSHandler(hub *ws.Hub, logger *zap.Logger) *WSHandler {
 }
 
 func (h *WSHandler) Handle(conn *websocket.Conn) {
-	h.hub.Register(conn)
+	client := h.hub.Register(conn)
 	defer func() {
-		h.hub.Unregister(conn)
+		// Unregister waits for the writer goroutine to stop before the
+		// connection is closed, so nothing writes to a closed conn.
+		h.hub.Unregister(client)
 		_ = conn.Close()
 	}()
 
-	// Keep connection alive by reading (client may send pings)
-	for {
-		_, _, err := conn.ReadMessage()
-		if err != nil {
-			break
-		}
-	}
+	// Blocks until the client disconnects, goes silent, or sends an
+	// oversized frame.
+	h.hub.ReadLoop(client)
 }

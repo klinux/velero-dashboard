@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,6 +75,13 @@ func initSQLiteSchema(db *sql.DB) error {
 	`
 	_, err := db.Exec(schema)
 	return err
+}
+
+// isUniqueViolation matches on the message rather than sqlite3.Error codes:
+// the release image is built with CGO_ENABLED=0, where go-sqlite3 is a stub
+// that does not define those symbols.
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
 func setupCipher(key string, logger *zap.Logger) (cipher.AEAD, error) {
@@ -148,6 +156,9 @@ func (s *SQLiteStore) Create(ctx context.Context, req CreateClusterRequest) (*Cl
 	`, id, req.Name, encrypted, req.Namespace, "pending", boolToInt(req.SetAsDefault), now)
 
 	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, ErrClusterExists
+		}
 		return nil, fmt.Errorf("failed to insert cluster: %w", err)
 	}
 

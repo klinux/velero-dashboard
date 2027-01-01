@@ -1,0 +1,18 @@
+# Keep local state, secrets and build output out of the image build context.
+.git
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+auth-secret.yaml
+tmp/
+coverage*
+*.out
+*.test
+/server
+/velero-dashboard
+Dockerfile
+.dockerignore

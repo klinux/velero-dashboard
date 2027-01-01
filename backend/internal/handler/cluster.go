@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/klinux/velero-dashboard/internal/cluster"
@@ -114,8 +115,11 @@ func (h *ClusterHandler) Create(c *fiber.Ctx) error {
 		h.logger.Error("Failed to create cluster",
 			zap.String("name", req.Name),
 			zap.Error(err))
+		if errors.Is(err, cluster.ErrClusterExists) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
+			"error": "Failed to save cluster",
 		})
 	}
 
@@ -207,8 +211,11 @@ func (h *ClusterHandler) Update(c *fiber.Ctx) error {
 		h.logger.Error("Failed to update cluster",
 			zap.String("id", id),
 			zap.Error(err))
+		if errors.Is(err, cluster.ErrClusterExists) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
+			"error": "Failed to save cluster",
 		})
 	}
 

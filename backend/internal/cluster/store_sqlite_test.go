@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -376,5 +377,19 @@ func TestSQLiteStoreAutoGenerateKey(t *testing.T) {
 	}
 	if string(got.KubeconfigRaw) != "kc" {
 		t.Error("Kubeconfig mismatch with auto-generated key")
+	}
+}
+
+func TestSQLiteStoreDuplicateNameReturnsErrClusterExists(t *testing.T) {
+	store, cleanup := newTestSQLiteStore(t)
+	defer cleanup()
+
+	req := CreateClusterRequest{Name: "prod", Namespace: "velero", Kubeconfig: "apiVersion: v1"}
+	if _, err := store.Create(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.Create(context.Background(), req)
+	if !errors.Is(err, ErrClusterExists) {
+		t.Fatalf("expected ErrClusterExists, got %v", err)
 	}
 }

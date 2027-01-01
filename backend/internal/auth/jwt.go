@@ -54,11 +54,60 @@ func (m *JWTManager) Generate(user UserInfo) (string, error) {
 	return token.SignedString(m.secret)
 }
 
-// Validate parses and validates a JWT token string, returning the claims.
+// WSTicketAudience marks short-lived tickets that may only open a WebSocket.
+const WSTicketAudience = "velero-dashboard-ws"
+
+// WSTicketTTL is how long a WebSocket ticket can be used to connect.
+const WSTicketTTL = 30 * time.Second
+
+// GenerateWSTicket issues a short-lived token that is only accepted by the
+// /ws endpoint. Browsers can't send headers on WebSocket requests, so the
+// credential has to go in the URL, where it ends up in proxy access logs;
+// a ticket leaked that way expires in seconds and can't call the API.
+func (m *JWTManager) GenerateWSTicket(user UserInfo) (string, error) {
+	now := time.Now()
+	claims := Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(now.Add(WSTicketTTL)),
+			IssuedAt:  jwt.NewNumericDate(now),
+			Subject:   user.Username,
+			Audience:  jwt.ClaimStrings{WSTicketAudience},
+		},
+		Username: user.Username,
+		Email:    user.Email,
+		Role:     user.Role,
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
+}
+
+// Validate parses and validates a session token. WebSocket tickets are
+// rejected here, so a ticket can't be used to call the API.
 func (m *JWTManager) Validate(tokenStr string) (*Claims, error) {
+	claims, err := m.parse(tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	for _, aud := range claims.Audience {
+		if aud == WSTicketAudience {
+			return nil, jwt.ErrTokenInvalidAudience
+		}
+	}
+	return claims, nil
+}
+
+// ValidateWSTicket accepts only tokens issued by GenerateWSTicket.
+func (m *JWTManager) ValidateWSTicket(tokenStr string) (*Claims, error) {
+	return m.parse(tokenStr, jwt.WithAudience(WSTicketAudience))
+}
+
+func (m *JWTManager) parse(tokenStr string, opts ...jwt.ParserOption) (*Claims, error) {
+	opts = append(opts,
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+	)
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (interface{}, error) {
 		return m.secret, nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	}, opts...)
 	if err != nil {
 		return nil, err
 	}

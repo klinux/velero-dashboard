@@ -16,6 +16,7 @@
 # Options:
 #   -n, --namespace NAMESPACE    Velero namespace (default: velero)
 #   -s, --sa-name NAME          Service account name (default: velero-dashboard)
+#   -d, --duration DURATION     Issue a time-bound token instead of a Secret-bound one (e.g. 720h)
 #   -h, --help                  Show this help message
 #
 
@@ -31,6 +32,7 @@ NC='\033[0m'
 # Default values
 NAMESPACE="velero"
 SA_NAME="velero-dashboard"
+TOKEN_DURATION=""  # empty: Secret-bound token
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -43,8 +45,12 @@ while [[ $# -gt 0 ]]; do
             SA_NAME="$2"
             shift 2
             ;;
+        -d|--duration)
+            TOKEN_DURATION="$2"
+            shift 2
+            ;;
         -h|--help)
-            head -n 19 "$0" | tail -n +2 | sed 's/^# //'
+            head -n 20 "$0" | tail -n +2 | sed 's/^# //'
             exit 0
             ;;
         *)
@@ -94,49 +100,67 @@ kubectl create serviceaccount "$SA_NAME" -n "$NAMESPACE" --dry-run=client -o yam
 echo -e "${GREEN}✓${NC} Service account created"
 echo ""
 
-# Create ClusterRole
-echo -e "${BLUE}[3/5]${NC} Creating ClusterRole..."
+# Create Role
+echo -e "${BLUE}[3/5]${NC} Creating Role..."
 cat <<EOF | kubectl apply -f -
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: velero-dashboard
+  namespace: ${NAMESPACE}
 rules:
+# The dashboard only reads and manages Velero resources in the Velero
+# namespace, so a namespaced Role is enough: a leaked token cannot read
+# pods, logs or anything else in the cluster.
 - apiGroups: ["velero.io"]
-  resources: ["backups", "restores", "schedules", "backupstoragelocations", "volumesnapshotlocations"]
+  resources:
+  - backups
+  - restores
+  - schedules
+  - backupstoragelocations
+  - volumesnapshotlocations
+  - deletebackuprequests
+  - downloadrequests
+  - serverstatusrequests
+  - podvolumebackups
+  - podvolumerestores
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-- apiGroups: ["velero.io"]
-  resources: ["backups/status", "restores/status", "schedules/status"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: [""]
-  resources: ["pods", "pods/log", "namespaces", "persistentvolumes", "persistentvolumeclaims"]
-  verbs: ["get", "list", "watch"]
 EOF
-echo -e "${GREEN}✓${NC} ClusterRole created"
+echo -e "${GREEN}✓${NC} Role created"
 echo ""
 
-# Create ClusterRoleBinding
-echo -e "${BLUE}[4/5]${NC} Creating ClusterRoleBinding..."
+# Create RoleBinding
+echo -e "${BLUE}[4/5]${NC} Creating RoleBinding..."
 cat <<EOF | kubectl apply -f -
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: velero-dashboard
+  namespace: ${NAMESPACE}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: velero-dashboard
 subjects:
 - kind: ServiceAccount
   name: ${SA_NAME}
   namespace: ${NAMESPACE}
 EOF
-echo -e "${GREEN}✓${NC} ClusterRoleBinding created"
+echo -e "${GREEN}✓${NC} RoleBinding created"
 echo ""
 
 # Create token secret
 echo -e "${BLUE}[5/5]${NC} Creating token secret..."
 SECRET_NAME="${SA_NAME}-token"
+if [ -n "$TOKEN_DURATION" ]; then
+    # Time-bound token from the TokenRequest API. The API server may cap the
+    # lifetime below the requested duration; re-run this script to rotate.
+    TOKEN=$(kubectl create token "$SA_NAME" -n "$NAMESPACE" --duration "$TOKEN_DURATION")
+    CA_CERT=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+    echo -e "${GREEN}✓${NC} Created token (requested lifetime: ${TOKEN_DURATION})"
+else
+    # Long-lived token bound to a Secret. It does not expire on its own:
+    # revoke or rotate it by deleting the Secret and running this script again.
 cat <<EOF | kubectl apply -f -
 apiVersion: v1
 kind: Secret
@@ -147,13 +171,20 @@ metadata:
     kubernetes.io/service-account.name: ${SA_NAME}
 type: kubernetes.io/service-account-token
 EOF
-sleep 3
-echo -e "${GREEN}✓${NC} Token secret created"
-echo ""
+    # Wait for the token controller to populate the Secret
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        TOKEN=$(kubectl get secret "$SECRET_NAME" -n "$NAMESPACE" -o jsonpath='{.data.token}' | base64 -d)
+        [ -n "$TOKEN" ] && break
+        sleep 1
+    done
+    CA_CERT=$(kubectl get secret "$SECRET_NAME" -n "$NAMESPACE" -o jsonpath='{.data.ca\.crt}')
+    echo -e "${GREEN}✓${NC} Created token secret '${SECRET_NAME}' (does not expire; delete it to revoke)"
+fi
 
-# Get credentials
-TOKEN=$(kubectl get secret "$SECRET_NAME" -n "$NAMESPACE" -o jsonpath='{.data.token}' | base64 -d)
-CA_CERT=$(kubectl get secret "$SECRET_NAME" -n "$NAMESPACE" -o jsonpath='{.data.ca\.crt}')
+if [ -z "$TOKEN" ]; then
+    echo -e "${RED}❌ Failed to get a token for service account '${SA_NAME}'.${NC}"
+    exit 1
+fi
 
 echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "${GREEN}  Credentials Ready!${NC}"

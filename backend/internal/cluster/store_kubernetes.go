@@ -163,7 +163,7 @@ func (s *K8sStore) Create(ctx context.Context, req CreateClusterRequest) (*Clust
 	// Check for duplicate name
 	for _, meta := range clusters {
 		if meta.Name == req.Name {
-			return nil, fmt.Errorf("cluster with name %s already exists", req.Name)
+			return nil, ErrClusterExists
 		}
 	}
 

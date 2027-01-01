@@ -93,6 +93,11 @@ The dashboard supports three auth modes configured via the `AUTH_MODE` environme
 | `operator` | CRUD — create/delete backups, restores, schedules |
 | `admin` | Full access including settings management |
 
+### Sessions, WebSocket and headers
+
+- The browser keeps the session JWT and sends it as a `Bearer` header. WebSocket connections use a separate single-purpose ticket (30s lifetime, fetched from `/api/auth/ws-ticket`) in the URL, so the session token is never written to proxy or access logs. A ticket is not accepted by the REST API.
+- The frontend and the API send `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer` and related headers. Internal error details (Kubernetes API messages, database errors) are logged server-side and are not returned to clients.
+
 ### Basic Auth Setup
 
 ```bash
@@ -274,7 +279,7 @@ Webhooks are managed via **Settings → Webhook Notifications** (admin-only). Ea
 
 Webhook configurations are stored in:
 - **Production (Kubernetes):** ConfigMap for metadata + Secret for URLs (URLs contain auth tokens)
-- **Development (local):** SQLite database
+- **Development (local):** SQLite database. When `CLUSTER_ENCRYPTION_KEY` is set, webhook URLs are encrypted at rest (AES-256-GCM) and existing plaintext rows are encrypted on startup; without it they are stored in plaintext and a warning is logged
 
 The storage backend is auto-detected based on the runtime environment.
 
@@ -350,7 +355,7 @@ The backend reads your local `~/.kube/config` and connects to the current contex
 | `VELERO_NAMESPACE` | `velero` | Namespace where Velero is installed (legacy mode) |
 | `CLUSTER_STORAGE_TYPE` | `sqlite` | Cluster storage: `sqlite` or `kubernetes` |
 | `CLUSTER_DB_PATH` | `./clusters.db` | SQLite database path for cluster configurations |
-| `CLUSTER_ENCRYPTION_KEY` | (auto-generated) | AES-256 encryption key for credentials, at least 32 characters (`openssl rand -base64 32`). Shorter keys are rejected. |
+| `CLUSTER_ENCRYPTION_KEY` | (auto-generated) | AES-256 encryption key for credentials (and, with SQLite storage, webhook URLs), at least 32 characters (`openssl rand -base64 32`). Shorter keys are rejected. |
 | `SERVER_PORT` | `8080` | Backend API port |
 | `SERVER_ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins; also accepted as WebSocket origins (same-origin is always accepted) |
 | `SERVER_TRUSTED_PROXIES` | | Comma-separated IPs/CIDRs of your ingress/proxy. When set, the client IP for rate limiting comes from `X-Forwarded-For`, trusted only from these proxies |
@@ -472,12 +477,12 @@ helm install velero-dashboard helm/velero-dashboard \
 backend:
   image:
     repository: klinux/velero-dashboard-backend
-    tag: "1.0.0"
+    tag: ""  # defaults to the chart appVersion; avoid "latest"
 
 frontend:
   image:
     repository: klinux/velero-dashboard-frontend
-    tag: "1.0.0"
+    tag: ""  # defaults to the chart appVersion
 
 velero:
   namespace: velero
@@ -643,6 +648,7 @@ cd velero && ./dev.sh all
 | GET | `/api/auth/oidc/login` | Public | OIDC login redirect |
 | GET | `/api/auth/oidc/callback` | Public | OIDC callback |
 | GET | `/api/auth/me` | Viewer+ | Current user info |
+| GET | `/api/auth/ws-ticket` | Viewer+ | Short-lived (30s) ticket for opening `/ws` |
 | GET | `/api/clusters` | Viewer+ | List all clusters |
 | GET | `/api/clusters/:id` | Viewer+ | Get cluster details |
 | POST | `/api/clusters` | Admin | Add a new cluster |
@@ -671,7 +677,7 @@ cd velero && ./dev.sh all
 | PATCH | `/api/notifications/webhooks/:id` | Admin | Update a webhook |
 | DELETE | `/api/notifications/webhooks/:id` | Admin | Delete a webhook |
 | POST | `/api/notifications/webhooks/:id/test` | Admin | Send test notification |
-| WS | `/ws` | Token | Real-time events (tagged with cluster ID) |
+| WS | `/ws?ticket=<ticket>` | Ticket | Real-time events (tagged with cluster ID). The ticket comes from `/api/auth/ws-ticket`; the session token is not accepted in the URL, so it never ends up in proxy or access logs |
 
 **Note:** All Velero resource endpoints accept an optional `?cluster=<id>` query parameter. If omitted, the default cluster is used (for backward compatibility).
 

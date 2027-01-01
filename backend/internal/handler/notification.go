@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/klinux/velero-dashboard/internal/notification"
 	"go.uber.org/zap"
@@ -113,7 +115,18 @@ func (h *NotificationHandler) TestWebhook(c *fiber.Ctx) error {
 
 	if err := h.notifMgr.SendTest(c.Context(), id); err != nil {
 		h.logger.Error("Failed to send test notification", zap.String("id", id), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to send test notification: " + err.Error()})
+		// Only report errors that help fix the webhook. Raw network errors
+		// (connection refused vs. timeout, resolved IPs) would let an admin
+		// map internal hosts through the test button.
+		msg := "failed to send test notification: could not reach the webhook"
+		var statusErr *notification.HTTPStatusError
+		switch {
+		case errors.As(err, &statusErr):
+			msg = "failed to send test notification: " + statusErr.Error()
+		case errors.Is(err, notification.ErrBlockedAddress):
+			msg = "failed to send test notification: " + notification.ErrBlockedAddress.Error()
+		}
+		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": msg})
 	}
 
 	return c.JSON(fiber.Map{"message": "test notification sent"})

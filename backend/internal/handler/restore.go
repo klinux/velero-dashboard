@@ -36,7 +36,7 @@ func (h *RestoreHandler) List(c *fiber.Ctx) error {
 	restores, err := client.ListRestores(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to list restores", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to list restores")
 	}
 	return c.JSON(restores)
 }
@@ -54,7 +54,7 @@ func (h *RestoreHandler) Get(c *fiber.Ctx) error {
 	restore, err := client.GetRestore(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to get restore", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get restore")
 	}
 	return c.JSON(restore)
 }
@@ -79,7 +79,7 @@ func (h *RestoreHandler) Create(c *fiber.Ctx) error {
 	restore, err := client.CreateRestore(c.Context(), req)
 	if err != nil {
 		h.logger.Error("Failed to create restore", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to create restore")
 	}
 	return c.Status(fiber.StatusCreated).JSON(restore)
 }
@@ -96,7 +96,7 @@ func (h *RestoreHandler) Delete(c *fiber.Ctx) error {
 	name := c.Params("name")
 	if err := client.DeleteRestore(c.Context(), name); err != nil {
 		h.logger.Error("Failed to delete restore", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to delete restore")
 	}
 	return c.JSON(fiber.Map{"message": "restore deleted"})
 }
@@ -114,7 +114,7 @@ func (h *RestoreHandler) Logs(c *fiber.Ctx) error {
 	logs, err := client.GetRestoreLogs(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to get restore logs", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get restore logs")
 	}
 	return c.SendString(logs)
 }

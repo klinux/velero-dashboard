@@ -87,6 +87,10 @@ export const loginBasic = (username: string, password: string) =>
 export const getMe = () =>
   fetchJSON<{ username: string; email: string; role: string }>("/auth/me");
 
+// Short-lived ticket used only to open the WebSocket connection.
+export const getWSTicket = () =>
+  fetchJSON<{ ticket: string }>("/auth/ws-ticket");
+
 // Clusters
 export const listClusters = () => fetchJSON<Cluster[]>("/clusters");
 export const getCluster = (id: string) => fetchJSON<Cluster>(`/clusters/${id}`);

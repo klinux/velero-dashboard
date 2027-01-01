@@ -43,7 +43,7 @@ func (h *DashboardHandler) Stats(c *fiber.Ctx) error {
 	stats, err := client.GetDashboardStats(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to get dashboard stats", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get dashboard stats")
 	}
 	return c.JSON(stats)
 }

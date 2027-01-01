@@ -36,7 +36,7 @@ func (h *ScheduleHandler) List(c *fiber.Ctx) error {
 	schedules, err := client.ListSchedules(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to list schedules", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to list schedules")
 	}
 	return c.JSON(schedules)
 }
@@ -54,7 +54,7 @@ func (h *ScheduleHandler) Get(c *fiber.Ctx) error {
 	schedule, err := client.GetSchedule(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to get schedule", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get schedule")
 	}
 	return c.JSON(schedule)
 }
@@ -79,7 +79,7 @@ func (h *ScheduleHandler) Create(c *fiber.Ctx) error {
 	schedule, err := client.CreateSchedule(c.Context(), req)
 	if err != nil {
 		h.logger.Error("Failed to create schedule", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to create schedule")
 	}
 	return c.Status(fiber.StatusCreated).JSON(schedule)
 }
@@ -102,7 +102,7 @@ func (h *ScheduleHandler) Update(c *fiber.Ctx) error {
 	schedule, err := client.UpdateSchedule(c.Context(), name, req)
 	if err != nil {
 		h.logger.Error("Failed to update schedule", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to update schedule")
 	}
 	return c.JSON(schedule)
 }
@@ -119,7 +119,7 @@ func (h *ScheduleHandler) Delete(c *fiber.Ctx) error {
 	name := c.Params("name")
 	if err := client.DeleteSchedule(c.Context(), name); err != nil {
 		h.logger.Error("Failed to delete schedule", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to delete schedule")
 	}
 	return c.JSON(fiber.Map{"message": "schedule deleted"})
 }
