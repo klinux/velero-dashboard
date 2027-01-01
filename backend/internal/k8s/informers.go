@@ -94,11 +94,13 @@ func (im *InformerManager) watchResource(
 
 	informer := cache.NewReflector(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return resource.List(context.Background(), options)
+			// The reflector passes a context that is cancelled when stopCh
+			// closes, so in-flight list/watch calls stop with the informer.
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return resource.List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return resource.Watch(context.Background(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return resource.Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{},
