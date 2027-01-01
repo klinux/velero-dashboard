@@ -207,3 +207,54 @@ func TestAdminRevocationReportsAPendingWriteWithACode(t *testing.T) {
 		t.Errorf("bob's session still usable on this replica: %d", status)
 	}
 }
+
+// The replica that accepted the revocation must clear the affected browser's
+// cookie even if persistence is pending and other replicas still accept it.
+func TestAdminRevocationClearsOnlyAffectedSessionCookie(t *testing.T) {
+	for _, tc := range []struct {
+		name, body    string
+		pending, self bool
+	}{
+		{"everyone", `{"all":true}`, false, true},
+		{"self by name", `{"username":"alice"}`, false, true},
+		{"self by subject", `{"subject":"alice"}`, false, true},
+		{"other user", `{"username":"bob"}`, false, false},
+		{"everyone pending", `{"all":true}`, true, true},
+		{"self pending", `{"subject":"alice"}`, true, true},
+		{"other pending", `{"username":"bob"}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &outageStore{MemoryStore: session.NewMemoryStore()}
+			env := newTestEnvWith(t, store)
+			admin := env.login(t, "alice")
+			store.failUpdate.Store(tc.pending)
+			req := httptest.NewRequest("POST", "/api/auth/sessions/revoke", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(CSRFHeader, admin.csrfToken)
+			req.AddCookie(admin.cookie)
+			resp, err := env.app.Test(req, testTimeoutMs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 204
+			if tc.pending {
+				want = 503
+			}
+			if resp.StatusCode != want {
+				t.Fatalf("got %d, want %d", resp.StatusCode, want)
+			}
+			cleared := false
+			for _, cookie := range resp.Cookies() {
+				if cookie.Name == SessionCookie {
+					cleared = cookie.Value == "" && cookie.Expires.Before(time.Now()) && cookie.Path == "/"
+				}
+			}
+			if cleared != tc.self {
+				t.Errorf("session cookie cleared = %t, want %t", cleared, tc.self)
+			}
+			if signOut := resp.Header.Get("X-Session-Revoked") == "true"; signOut != tc.self {
+				t.Errorf("caller notified of revocation = %t, want %t", signOut, tc.self)
+			}
+		})
+	}
+}

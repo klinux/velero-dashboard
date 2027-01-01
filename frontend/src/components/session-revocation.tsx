@@ -33,6 +33,7 @@ export function SessionRevocation() {
   if (authMode !== "basic" && authMode !== "oidc") return null;
 
   const run = async (target: RevokeSessionsTarget, kind: "user" | "all", what: string) => {
+    if (busy !== null) return;
     setBusy(kind);
     try {
       await revokeSessions(target);
@@ -48,7 +49,7 @@ export function SessionRevocation() {
       } else {
         notifications.show({
           color: "red",
-          title: "Sessions not signed out",
+          title: "Sign-out not confirmed",
           message: err instanceof Error ? err.message : "The server did not confirm the sign-out. Try again.",
         });
         return;
@@ -57,9 +58,8 @@ export function SessionRevocation() {
       setBusy(null);
       setConfirmAll(false);
     }
-    // The admin may have signed out their own session too: if so, this
-    // returns 401 and the API client sends them to the login page.
-    await getMe().catch(() => {});
+    // Older backends may not signal self-revocation in the response.
+    if (useAuthStore.getState().isAuthenticated) await getMe().catch(() => {});
   };
 
   const trimmed = value.trim();
@@ -83,6 +83,7 @@ export function SessionRevocation() {
       <Stack gap="xs">
         <SegmentedControl
           w="fit-content"
+          disabled={busy !== null}
           size="xs"
           value={by}
           onChange={(v) => setBy(v as RevokeBy)}
@@ -94,6 +95,7 @@ export function SessionRevocation() {
         <Group align="flex-end" gap="sm">
           <TextInput
             style={{ flex: 1, maxWidth: 420 }}
+            disabled={busy !== null}
             label={by === "subject" ? "Subject" : "Username"}
             description={
               by === "subject"
@@ -136,7 +138,12 @@ export function SessionRevocation() {
         </Button>
       </Group>
 
-      <Modal opened={confirmAll} onClose={() => setConfirmAll(false)} title="Sign out everyone?" centered>
+      <Modal
+        opened={confirmAll}
+        onClose={() => { if (busy === null) setConfirmAll(false); }}
+        title="Sign out everyone?"
+        centered
+      >
         <Stack>
           <Text size="sm">
             Every current session ends, including yours, and everyone has to sign in again. Scripts using API tokens

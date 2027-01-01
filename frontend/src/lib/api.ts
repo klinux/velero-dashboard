@@ -96,6 +96,10 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
 
+  return readJSON<T>(res);
+}
+
+async function readJSON<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new ApiError(
@@ -163,11 +167,19 @@ export function classifyLogoutError(err: unknown): LogoutFailure {
 // or of everyone. Sessions started after this keep working.
 export type RevokeSessionsTarget = { subject: string } | { username: string } | { all: true };
 
-export const revokeSessions = (target: RevokeSessionsTarget) =>
-  fetchJSON<void>("/auth/sessions/revoke", {
+export async function revokeSessions(target: RevokeSessionsTarget) {
+  const res = await request("/auth/sessions/revoke", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(target),
   });
+  // The responding replica cleared our cookie. AuthGuard handles navigation
+  // without reloading the page, so a pending-write warning stays visible.
+  if (res.headers.get("X-Session-Revoked") === "true") {
+    useAuthStore.getState().logout();
+  }
+  return readJSON<void>(res);
+}
 
 // Short-lived ticket used only to open the WebSocket connection.
 export const getWSTicket = () =>

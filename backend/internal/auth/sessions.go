@@ -288,6 +288,12 @@ func (s *Sessions) RevokeSessions(c *fiber.Ctx) error {
 	default:
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "subject, username or all is required"})
 	}
+	// A follow-up /me can hit a replica that has not seen the revocation.
+	// End the caller's browser session here, even if the write is pending.
+	if claims := GetClaims(c); claims != nil && c.Locals(sourceContextKey) == "cookie" && s.SessionRevoked(claims) {
+		s.ClearCookie(c)
+		c.Set("X-Session-Revoked", "true")
+	}
 	actor := ""
 	if u := GetUser(c); u != nil {
 		actor = u.Username

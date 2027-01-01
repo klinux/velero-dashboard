@@ -36,7 +36,9 @@ describe("revokeSessions", () => {
   });
 
   it("POSTs the target with the CSRF token", async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) });
+    mockFetch.mockResolvedValueOnce(new Response(null, {
+      status: 204, headers: { "X-Session-Revoked": "true" },
+    }));
     await revokeSessions({ all: true });
 
     const [url, init] = mockFetch.mock.calls[0];
@@ -45,15 +47,24 @@ describe("revokeSessions", () => {
     expect(init.credentials).toBe("include");
     expect(JSON.parse(init.body)).toEqual({ all: true });
     expect(init.headers).toMatchObject({ "X-CSRF-Token": "csrf-abc" });
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
-  it("surfaces a pending revocation", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 503,
-      json: async () => ({ error: "saved later", code: "REVOCATION_PENDING" }),
-    });
-    const err = await revokeSessions({ username: "bob" }).catch((e) => e);
+  it.each([true, false])("surfaces a pending revocation (self = %s)", async (self) => {
+    const headers = new Headers();
+    if (self) headers.set("X-Session-Revoked", "true");
+    mockFetch.mockResolvedValueOnce(Response.json({
+      error: "saved later", code: "REVOCATION_PENDING",
+    }, { status: 503, headers }));
+    const err = await revokeSessions({ username: self ? "alice" : "bob" }).catch((e) => e);
     expect(classifyRevocationError(err)).toBe("pending");
+    expect(useAuthStore.getState().isAuthenticated).toBe(!self);
+  });
+
+  it("keeps the admin signed in if the server did not confirm revocation", async () => {
+    mockFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+    const err = await revokeSessions({ all: true }).catch((e) => e);
+    expect(classifyRevocationError(err)).toBe("failed");
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
   });
 });
