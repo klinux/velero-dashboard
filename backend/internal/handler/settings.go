@@ -37,7 +37,7 @@ func (h *SettingsHandler) BackupLocations(c *fiber.Ctx) error {
 	locations, err := client.ListBackupStorageLocations(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to list backup storage locations", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to list backup storage locations")
 	}
 	return c.JSON(locations)
 }
@@ -86,7 +86,7 @@ func (h *SettingsHandler) CreateBackupLocation(c *fiber.Ctx) error {
 	location, err := client.CreateBackupStorageLocation(c.Context(), req)
 	if err != nil {
 		h.logger.Error("Failed to create backup storage location", zap.Error(err), zap.String("name", req.Name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to create backup storage location")
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(location)
@@ -109,7 +109,7 @@ func (h *SettingsHandler) DeleteBackupLocation(c *fiber.Ctx) error {
 	err = client.DeleteBackupStorageLocation(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to delete backup storage location", zap.Error(err), zap.String("name", name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to delete backup storage location")
 	}
 
 	return c.JSON(fiber.Map{"message": fmt.Sprintf("Backup storage location %s deleted", name)})
@@ -142,7 +142,7 @@ func (h *SettingsHandler) UpdateBackupLocation(c *fiber.Ctx) error {
 	location, err := client.UpdateBackupStorageLocation(c.Context(), name, req)
 	if err != nil {
 		h.logger.Error("Failed to update backup storage location", zap.Error(err), zap.String("name", name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to update backup storage location")
 	}
 
 	return c.JSON(location)
@@ -160,7 +160,7 @@ func (h *SettingsHandler) SnapshotLocations(c *fiber.Ctx) error {
 	locations, err := client.ListVolumeSnapshotLocations(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to list volume snapshot locations", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to list volume snapshot locations")
 	}
 	return c.JSON(locations)
 }
@@ -204,7 +204,7 @@ func (h *SettingsHandler) CreateSnapshotLocation(c *fiber.Ctx) error {
 	location, err := client.CreateVolumeSnapshotLocation(c.Context(), req)
 	if err != nil {
 		h.logger.Error("Failed to create volume snapshot location", zap.Error(err), zap.String("name", req.Name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to create volume snapshot location")
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(location)
@@ -227,7 +227,7 @@ func (h *SettingsHandler) DeleteSnapshotLocation(c *fiber.Ctx) error {
 	err = client.DeleteVolumeSnapshotLocation(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to delete volume snapshot location", zap.Error(err), zap.String("name", name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to delete volume snapshot location")
 	}
 
 	return c.JSON(fiber.Map{"message": fmt.Sprintf("Volume snapshot location %s deleted", name)})
@@ -255,7 +255,7 @@ func (h *SettingsHandler) UpdateSnapshotLocation(c *fiber.Ctx) error {
 	location, err := client.UpdateVolumeSnapshotLocation(c.Context(), name, req)
 	if err != nil {
 		h.logger.Error("Failed to update volume snapshot location", zap.Error(err), zap.String("name", name))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to update volume snapshot location")
 	}
 
 	return c.JSON(location)

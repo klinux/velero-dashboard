@@ -7,12 +7,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"go.uber.org/zap"
 )
 
@@ -74,6 +75,11 @@ func initSQLiteSchema(db *sql.DB) error {
 	`
 	_, err := db.Exec(schema)
 	return err
+}
+
+func isUniqueViolation(err error) bool {
+	var sqliteErr sqlite3.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique
 }
 
 func setupCipher(key string, logger *zap.Logger) (cipher.AEAD, error) {
@@ -148,6 +154,9 @@ func (s *SQLiteStore) Create(ctx context.Context, req CreateClusterRequest) (*Cl
 	`, id, req.Name, encrypted, req.Namespace, "pending", boolToInt(req.SetAsDefault), now)
 
 	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, ErrClusterExists
+		}
 		return nil, fmt.Errorf("failed to insert cluster: %w", err)
 	}
 

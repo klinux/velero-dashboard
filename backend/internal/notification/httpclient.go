@@ -25,7 +25,10 @@ import (
 // ULA, CGNAT) targets, e.g. a self-hosted chat server. Loopback, link-local
 // and metadata addresses stay blocked regardless.
 
-var errBlockedAddress = errors.New("webhook target address is not allowed")
+// ErrBlockedAddress is returned when a webhook resolves to a blocked address.
+var ErrBlockedAddress = errors.New("webhook target address is not allowed")
+
+var errBlockedAddress = ErrBlockedAddress
 
 var (
 	webhookClientOnce sync.Once

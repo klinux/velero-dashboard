@@ -40,7 +40,7 @@ func (h *BackupHandler) List(c *fiber.Ctx) error {
 	backups, err := client.ListBackups(c.Context())
 	if err != nil {
 		h.logger.Error("Failed to list backups", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to list backups")
 	}
 	return c.JSON(backups)
 }
@@ -58,7 +58,7 @@ func (h *BackupHandler) Get(c *fiber.Ctx) error {
 	backup, err := client.GetBackup(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to get backup", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get backup")
 	}
 	return c.JSON(backup)
 }
@@ -83,7 +83,7 @@ func (h *BackupHandler) Create(c *fiber.Ctx) error {
 	backup, err := client.CreateBackup(c.Context(), req)
 	if err != nil {
 		h.logger.Error("Failed to create backup", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to create backup")
 	}
 	return c.Status(fiber.StatusCreated).JSON(backup)
 }
@@ -100,7 +100,7 @@ func (h *BackupHandler) Delete(c *fiber.Ctx) error {
 	name := c.Params("name")
 	if err := client.DeleteBackup(c.Context(), name); err != nil {
 		h.logger.Error("Failed to delete backup", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to delete backup")
 	}
 	return c.JSON(fiber.Map{"message": "delete request created"})
 }
@@ -118,7 +118,7 @@ func (h *BackupHandler) Logs(c *fiber.Ctx) error {
 	logs, err := client.GetBackupLogs(c.Context(), name)
 	if err != nil {
 		h.logger.Error("Failed to get backup logs", zap.String("name", name), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to get backup logs")
 	}
 	return c.SendString(logs)
 }
@@ -142,7 +142,7 @@ func (h *BackupHandler) Compare(c *fiber.Ctx) error {
 	comparison, err := client.CompareBackups(c.Context(), backup1, backup2)
 	if err != nil {
 		h.logger.Error("Failed to compare backups", zap.String("backup1", backup1), zap.String("backup2", backup2), zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return apiError(c, err, "Failed to compare backups")
 	}
 
 	return c.JSON(comparison)
