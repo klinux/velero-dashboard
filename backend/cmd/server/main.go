@@ -244,11 +244,7 @@ func main() {
 		if user == nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 		}
-		sessionID := ""
-		if claims := auth.GetClaims(c); claims != nil {
-			sessionID = claims.ID
-		}
-		ticket, err := jwtMgr.GenerateWSTicket(*user, sessionID)
+		ticket, err := jwtMgr.GenerateWSTicket(*user, auth.GetClaims(c))
 		if err != nil {
 			zapLogger.Error("Failed to generate WebSocket ticket", zap.Error(err))
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate ticket"})
@@ -335,17 +331,17 @@ func main() {
 		// accepted here, never the session token, so access logs don't end up
 		// holding reusable credentials.
 		if sessions != nil {
+			if !sessions.Ready() {
+				return auth.Unavailable(c)
+			}
 			ticket, err := jwtMgr.ValidateWSTicket(c.Query("ticket"))
 			if err != nil {
 				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
 			}
-			// The ticket is revoked with the session it was issued for. Its
-			// iat is at most 30s after the session's, which is what user-wide
-			// and global revocation compare against.
-			owner := &auth.Claims{Username: ticket.Username}
-			owner.ID = ticket.SessionID
-			owner.IssuedAt = ticket.IssuedAt
-			if ticket.SessionID == "" || sessions.SessionRevoked(owner) {
+			// The ticket is revoked with the session it was issued for: same
+			// ID, subject, username and session start time as the REST check.
+			owner := ticket.TicketSession()
+			if owner == nil || sessions.SessionRevoked(owner) {
 				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
 			}
 		}

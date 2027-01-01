@@ -4,6 +4,8 @@ import {
   getCluster,
   createCluster,
   deleteCluster,
+  logoutSession,
+  classifyLogoutError,
 } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth";
 
@@ -174,6 +176,52 @@ describe("Cluster API", () => {
 
       mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
       await expect(listClusters()).rejects.toMatchObject({ name: "ApiError", status: 0 });
+    });
+
+    it("keeps the backend's error code", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: "saved later", code: "REVOCATION_PENDING" }),
+      });
+      await expect(logoutSession()).rejects.toMatchObject({ status: 503, code: "REVOCATION_PENDING" });
+    });
+
+    it("confirms sign-out only when the backend says so", async () => {
+      const outcome = async (res: unknown) => {
+        if (res instanceof Error) mockFetch.mockRejectedValueOnce(res);
+        else mockFetch.mockResolvedValueOnce(res);
+        try {
+          await logoutSession();
+          return "ok";
+        } catch (err) {
+          return classifyLogoutError(err);
+        }
+      };
+
+      expect(await outcome({ ok: true, status: 204, json: async () => ({}) })).toBe("ok");
+      expect(
+        await outcome({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "pending", code: "REVOCATION_PENDING" }),
+        }),
+      ).toBe("pending");
+      // A 503 from a proxy or load balancer: HTML body, no code.
+      expect(
+        await outcome({ ok: false, status: 503, json: async () => { throw new SyntaxError("not JSON"); } }),
+      ).toBe("unconfirmed");
+      // A backend 503 with another code (sessions not loaded yet).
+      expect(
+        await outcome({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "unavailable", code: "SESSIONS_UNAVAILABLE" }),
+        }),
+      ).toBe("unconfirmed");
+      expect(await outcome({ ok: false, status: 502, json: async () => ({}) })).toBe("unconfirmed");
+      expect(await outcome(new TypeError("Failed to fetch"))).toBe("unconfirmed");
+      expect(await outcome({ ok: false, status: 401, json: async () => ({}) })).toBe("gone");
     });
 
     it("clears the signed-in user on 401", async () => {

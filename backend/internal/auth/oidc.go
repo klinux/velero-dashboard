@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
@@ -188,6 +189,9 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 	// change or be shared, so revocation uses the subject.
 	subject := idToken.Issuer + "#" + idToken.Subject
 	if _, err := p.sessions.Start(c, UserInfo{Username: name, Email: email, Role: role, Subject: subject}); err != nil {
+		if errors.Is(err, ErrSessionsUnavailable) {
+			return Unavailable(c)
+		}
 		p.logger.Error("Failed to start session", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}

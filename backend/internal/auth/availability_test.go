@@ -1,0 +1,140 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/klinux/velero-dashboard/internal/session"
+	"go.uber.org/zap"
+)
+
+// outageStore fails reads and/or writes while the flags are set. The flags
+// are atomic because the refresh goroutine reads them.
+type outageStore struct {
+	*session.MemoryStore
+	failLoad, failUpdate atomic.Bool
+}
+
+func (s *outageStore) Load(ctx context.Context) (session.State, error) {
+	if s.failLoad.Load() {
+		return session.State{}, errors.New("simulated store unavailable")
+	}
+	return s.MemoryStore.Load(ctx)
+}
+
+func (s *outageStore) Update(ctx context.Context, mutate func(*session.State)) error {
+	if s.failUpdate.Load() {
+		return errors.New("simulated write failure")
+	}
+	return s.MemoryStore.Update(ctx, mutate)
+}
+
+func testSession(id string) *Claims {
+	c := &Claims{}
+	c.ID = id
+	c.IssuedAt = jwt.NewNumericDate(time.Now())
+	return c
+}
+
+func TestSessionsAreRefusedUntilTheRevocationListLoads(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	store.failLoad.Store(true)
+	env := newTestEnvWith(t, store)
+	if env.sessions.Ready() {
+		t.Fatal("sessions must not be ready before the revocation list was read")
+	}
+
+	// A session token that would otherwise be valid.
+	token, _, err := env.jwt.GenerateSession(UserInfo{Username: "alice", Role: RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body := env.do(t, "GET", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + token})
+	if status != 503 || !strings.Contains(body, CodeSessionsUnavailable) {
+		t.Errorf("request while unavailable: got %d %s, want 503 %s", status, body, CodeSessionsUnavailable)
+	}
+	if status, _, cookies := env.apiToken(t, "alice", "pw"); status != 503 || len(cookies) != 0 {
+		t.Errorf("API token while unavailable: got %d with %d cookies, want 503 and none", status, len(cookies))
+	}
+	status, body = loginStatus(t, env, "alice")
+	if status != 503 || !strings.Contains(body, CodeSessionsUnavailable) {
+		t.Errorf("login while unavailable: got %d %s, want 503", status, body)
+	}
+
+	// Once the store answers, even with an empty list, sessions work.
+	store.failLoad.Store(false)
+	env.sessions.revocations.refresh(t.Context())
+	if !env.sessions.Ready() {
+		t.Fatal("a successful read, even of an empty list, must make sessions ready")
+	}
+	if status, _ := env.do(t, "GET", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + token}); status != 200 {
+		t.Errorf("after load: got %d, want 200", status)
+	}
+	env.login(t, "alice")
+}
+
+func TestFirstLoadIsRetriedInTheBackground(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	store.failLoad.Store(true)
+	r := NewRevocations(t.Context(), store, zap.NewNop())
+	if r.Ready() {
+		t.Fatal("ready before any successful read")
+	}
+	store.failLoad.Store(false)
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("the first read was not retried within 5s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestLaterLoadFailuresKeepTheLastList(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	r := NewRevocations(t.Context(), store, zap.NewNop())
+	if err := r.RevokeSession(t.Context(), "sid", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	store.failLoad.Store(true)
+	r.refresh(t.Context())
+	if !r.Ready() {
+		t.Error("a failed refresh after the first load must not make sessions unavailable")
+	}
+	if !r.IsRevoked(claimsAt("sid", "alice", time.Now())) {
+		t.Error("a failed refresh forgot a revocation")
+	}
+}
+
+func TestLogoutReportsAPendingRevocationWithACode(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	env := newTestEnvWith(t, store)
+	l := env.login(t, "alice")
+	store.failUpdate.Store(true)
+	status, body := env.do(t, "POST", "/api/auth/logout", l.cookie, map[string]string{CSRFHeader: l.csrfToken})
+	if status != 503 || !strings.Contains(body, `"code":"`+CodeRevocationPending+`"`) {
+		t.Fatalf("got %d %s, want 503 with code %s", status, body, CodeRevocationPending)
+	}
+	if status, _ := env.do(t, "GET", "/api/thing", l.cookie, nil); status != 401 {
+		t.Errorf("session still usable on this replica after a pending logout: %d", status)
+	}
+}
+
+func loginStatus(t *testing.T, env *testEnv, user string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"`+user+`","password":"pw"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := env.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -64,6 +65,9 @@ func (p *BasicProvider) login(c *fiber.Ctx) error {
 
 	csrfToken, err := p.sessions.Start(c, UserInfo{Username: user.Username, Role: user.Role, Subject: user.Username})
 	if err != nil {
+		if errors.Is(err, ErrSessionsUnavailable) {
+			return Unavailable(c)
+		}
 		p.logger.Error("Failed to start session", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}
@@ -93,6 +97,9 @@ func (p *BasicProvider) apiToken(c *fiber.Ctx) error {
 	}
 	token, expires, err := p.sessions.IssueAPIToken(UserInfo{Username: user.Username, Role: user.Role, Subject: user.Username})
 	if err != nil {
+		if errors.Is(err, ErrSessionsUnavailable) {
+			return Unavailable(c)
+		}
 		p.logger.Error("Failed to issue API token", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to issue token"})
 	}

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/klinux/velero-dashboard/internal/session"
@@ -21,9 +22,14 @@ const RevocationRefresh = 15 * time.Second
 // union of what this replica revoked and what it read from the store: a slow
 // or stale read can never undo a revocation. Revocations that could not be
 // written are kept as pending and written again on every refresh.
+//
+// Until the list has been read once, nothing is known about what was revoked,
+// so Ready reports false and sessions are refused (see Sessions). After that,
+// a failed refresh keeps the last known list.
 type Revocations struct {
 	store  session.Store
 	logger *zap.Logger
+	loaded atomic.Bool
 
 	mu           sync.RWMutex
 	state        session.State // everything known to be revoked
@@ -32,18 +38,23 @@ type Revocations struct {
 }
 
 // NewRevocations loads the revocation list and, while ctx is alive, keeps it
-// in sync with the store.
+// in sync with the store. If the first read fails it is retried quickly
+// (1s, doubling up to RevocationRefresh) until it succeeds.
 func NewRevocations(ctx context.Context, store session.Store, logger *zap.Logger) *Revocations {
 	r := &Revocations{store: store, logger: logger}
 	r.refresh(ctx)
 	go func() {
-		t := time.NewTicker(RevocationRefresh)
-		defer t.Stop()
+		retry := time.Second
 		for {
+			wait := RevocationRefresh
+			if !r.Ready() {
+				wait = retry
+				retry = min(retry*2, RevocationRefresh)
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case <-time.After(wait):
 				r.refresh(ctx)
 			}
 		}
@@ -51,20 +62,31 @@ func NewRevocations(ctx context.Context, store session.Store, logger *zap.Logger
 	return r
 }
 
+// Ready reports whether the revocation list has been read from the store at
+// least once. Before that, no session can be trusted.
+func (r *Revocations) Ready() bool { return r.loaded.Load() }
+
 func (r *Revocations) refresh(ctx context.Context) {
 	r.flushPending(ctx)
 
 	st, err := r.store.Load(ctx)
 	if err != nil {
-		// Keep the last known list rather than forgetting revocations.
-		r.logger.Warn("Failed to load session revocation list", zap.Error(err))
+		if r.Ready() {
+			// Keep the last known list rather than forgetting revocations.
+			r.logger.Warn("Failed to load session revocation list; keeping the last one", zap.Error(err))
+		} else {
+			r.logger.Error("Failed to load session revocation list; sessions are refused until it loads", zap.Error(err))
+		}
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	st.Merge(r.state)
 	st.Prune(time.Now())
 	r.state = st
+	r.mu.Unlock()
+	if !r.loaded.Swap(true) {
+		r.logger.Info("Session revocation list loaded", zap.Int("sessions", len(st.Sessions)), zap.Int("users", len(st.Users)))
+	}
 }
 
 // flushPending retries writing revocations whose first write failed.

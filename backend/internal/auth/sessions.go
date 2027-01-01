@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -15,6 +16,22 @@ const SessionCookie = "velero_session"
 // CSRFHeader must carry the session's CSRF token on state-changing requests
 // authenticated by the session cookie.
 const CSRFHeader = "X-CSRF-Token"
+
+// Error codes in the "code" field of JSON error responses, for clients that
+// must tell these apart from a 503 sent by a proxy or load balancer.
+const (
+	// CodeSessionsUnavailable: the revocation list hasn't been read yet, so
+	// no session is accepted or started. Retry shortly.
+	CodeSessionsUnavailable = "SESSIONS_UNAVAILABLE"
+	// CodeRevocationPending: logout cleared the cookie and the session is
+	// refused by this replica, but the revocation is not saved yet (it is
+	// retried in the background).
+	CodeRevocationPending = "REVOCATION_PENDING"
+)
+
+// ErrSessionsUnavailable is returned when starting a session before the
+// revocation list has been read.
+var ErrSessionsUnavailable = errors.New("sessions are unavailable until the revocation list is loaded")
 
 const (
 	claimsContextKey = "auth_claims"
@@ -63,6 +80,9 @@ func (s *Sessions) secure(c *fiber.Ctx) bool {
 // cookie, and returns the session's CSRF token. The token itself is never
 // returned to the page.
 func (s *Sessions) Start(c *fiber.Ctx, user UserInfo) (csrfToken string, err error) {
+	if !s.Ready() {
+		return "", ErrSessionsUnavailable
+	}
 	token, claims, err := s.jwt.GenerateSession(user)
 	if err != nil {
 		return "", err
@@ -87,6 +107,9 @@ func (s *Sessions) Start(c *fiber.Ctx, user UserInfo) (csrfToken string, err err
 // token for the Authorization: Bearer header. No cookie is set. It can be
 // revoked like any other session.
 func (s *Sessions) IssueAPIToken(user UserInfo) (token string, expires time.Time, err error) {
+	if !s.Ready() {
+		return "", time.Time{}, ErrSessionsUnavailable
+	}
 	token, claims, err := s.jwt.GenerateSession(user)
 	if err != nil {
 		return "", time.Time{}, err
@@ -140,6 +163,21 @@ func (s *Sessions) authenticate(c *fiber.Ctx) (claims *Claims, fromCookie bool, 
 	return claims, fromCookie, ""
 }
 
+// Ready reports whether sessions can be checked: the revocation list has been
+// read at least once. Before that every session is refused with 503.
+func (s *Sessions) Ready() bool {
+	return s.revocations == nil || s.revocations.Ready()
+}
+
+// Unavailable answers a request that needs sessions before they are Ready.
+func Unavailable(c *fiber.Ctx) error {
+	c.Set(fiber.HeaderRetryAfter, "5")
+	return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+		"error": "sign-in is temporarily unavailable: the session store could not be read yet",
+		"code":  CodeSessionsUnavailable,
+	})
+}
+
 // SessionRevoked reports whether the session with these claims was revoked.
 func (s *Sessions) SessionRevoked(c *Claims) bool {
 	return s.revocations != nil && s.revocations.IsRevoked(c)
@@ -149,6 +187,11 @@ func (s *Sessions) SessionRevoked(c *Claims) bool {
 // session cookie must also send the CSRF token on state-changing methods.
 func (s *Sessions) Middleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
+		if !s.Ready() {
+			// Without the revocation list a revoked session would pass.
+			// Keep the cookie: it may be perfectly valid.
+			return Unavailable(c)
+		}
 		claims, fromCookie, errMsg := s.authenticate(c)
 		if claims == nil {
 			if fromCookie {
@@ -203,6 +246,7 @@ func (s *Sessions) Logout(c *fiber.Ctx) error {
 		s.logger.Error("Failed to persist session revocation", zap.Error(err))
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 			"error": "signed out here, but the sign-out could not be saved yet; it will be retried",
+			"code":  CodeRevocationPending,
 		})
 	}
 	return c.SendStatus(fiber.StatusNoContent)

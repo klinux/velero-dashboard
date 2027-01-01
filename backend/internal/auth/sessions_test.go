@@ -21,18 +21,22 @@ import (
 type testEnv struct {
 	app      *fiber.App
 	sessions *Sessions
-	store    *session.MemoryStore
+	store    session.Store
 	jwt      *JWTManager
 }
 
 func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnvWith(t, session.NewMemoryStore())
+}
+
+func newTestEnvWith(t *testing.T, store session.Store) *testEnv {
 	t.Helper()
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
 	users := "alice:" + string(hash) + ":admin,bob:" + string(hash) + ":viewer"
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	store := session.NewMemoryStore()
 	jwtMgr := NewJWTManager("test-secret", time.Hour)
 	sessions := NewSessions(jwtMgr, NewRevocations(ctx, store, zap.NewNop()), "auto", "http://localhost:3000", zap.NewNop())
 	provider, _ := NewBasicProvider(users, sessions, zap.NewNop())
@@ -225,7 +229,7 @@ func TestUnauthenticatedAndLegacyTokensAreRejected(t *testing.T) {
 	}
 
 	// WebSocket tickets are not sessions.
-	ticket, _ := e.jwt.GenerateWSTicket(UserInfo{Username: "alice", Role: RoleAdmin}, "sid")
+	ticket, _ := e.jwt.GenerateWSTicket(UserInfo{Username: "alice", Role: RoleAdmin}, testSession("sid"))
 	if code, _ := e.do(t, "GET", "/api/thing", &http.Cookie{Name: SessionCookie, Value: ticket}, nil); code != 401 {
 		t.Fatalf("ticket as session = %d, want 401", code)
 	}

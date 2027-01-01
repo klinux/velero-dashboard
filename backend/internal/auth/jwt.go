@@ -17,9 +17,11 @@ type Claims struct {
 	Username string `json:"username"`
 	Email    string `json:"email,omitempty"`
 	Role     string `json:"role"`
-	// SessionID is set on WebSocket tickets: the ID (jti) of the session the
-	// ticket was issued for, so a revoked session can't open new sockets.
-	SessionID string `json:"sid,omitempty"`
+	// SessionID and SessionIssuedAt are set on WebSocket tickets: the ID (jti)
+	// and issue time of the session the ticket was issued for, so a ticket is
+	// revoked exactly when its session is (see TicketSession).
+	SessionID       string           `json:"sid,omitempty"`
+	SessionIssuedAt *jwt.NumericDate `json:"siat,omitempty"`
 }
 
 // JWTManager handles JWT token generation and validation.
@@ -109,7 +111,7 @@ const WSTicketTTL = 30 * time.Second
 // /ws endpoint. Browsers can't send headers on WebSocket requests, so the
 // credential has to go in the URL, where it ends up in proxy access logs;
 // a ticket leaked that way expires in seconds and can't call the API.
-func (m *JWTManager) GenerateWSTicket(user UserInfo, sessionID string) (string, error) {
+func (m *JWTManager) GenerateWSTicket(user UserInfo, session *Claims) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -118,12 +120,31 @@ func (m *JWTManager) GenerateWSTicket(user UserInfo, sessionID string) (string, 
 			Subject:   user.subject(),
 			Audience:  jwt.ClaimStrings{WSTicketAudience},
 		},
-		Username:  user.Username,
-		Email:     user.Email,
-		Role:      user.Role,
-		SessionID: sessionID,
+		Username: user.Username,
+		Email:    user.Email,
+		Role:     user.Role,
+	}
+	if session != nil {
+		claims.Subject = session.Subject
+		claims.SessionID = session.ID
+		claims.SessionIssuedAt = session.IssuedAt
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
+}
+
+// TicketSession returns, from a WebSocket ticket, the identity of the session
+// it was issued for: the fields revocation checks, with the session's own
+// issue time rather than the ticket's. It returns nil if the ticket doesn't
+// name a session, so such tickets can be refused.
+func (c *Claims) TicketSession() *Claims {
+	if c.SessionID == "" || c.SessionIssuedAt == nil {
+		return nil
+	}
+	owner := &Claims{Username: c.Username}
+	owner.ID = c.SessionID
+	owner.Subject = c.Subject
+	owner.IssuedAt = c.SessionIssuedAt
+	return owner
 }
 
 // Validate parses and validates a session token. WebSocket tickets are

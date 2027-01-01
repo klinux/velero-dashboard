@@ -30,13 +30,24 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 // Error from the API, with the HTTP status (0 when the request never got a
-// response, e.g. the backend is unreachable).
+// response, e.g. the backend is unreachable) and, when the backend sent one,
+// its error code. A proxy or load balancer can answer with the same status
+// (e.g. 503) without reaching the backend, so decisions that depend on what
+// the backend did must check the code, not just the status.
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(message: string, public status: number, public code?: string) {
     super(message);
     this.name = "ApiError";
   }
 }
+
+// Error codes sent by the backend in the JSON "code" field.
+export const ERROR_CODES = {
+  // Logout: cookie cleared and session refused, revocation still being saved.
+  REVOCATION_PENDING: "REVOCATION_PENDING",
+  // The backend can't check sessions yet; retry shortly.
+  SESSIONS_UNAVAILABLE: "SESSIONS_UNAVAILABLE",
+} as const;
 
 // Sends a request with the session cookie. State-changing requests also carry
 // the session's CSRF token, which the backend requires for cookie sessions.
@@ -86,7 +97,11 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new ApiError(body.error || `Request failed: ${res.status}`, res.status);
+    throw new ApiError(
+      body.error || `Request failed: ${res.status}`,
+      res.status,
+      typeof body.code === "string" ? body.code : undefined,
+    );
   }
   if (res.status === 204) {
     return undefined as T;
@@ -127,6 +142,21 @@ export const getMe = () =>
 // Revokes the session on the server and clears the cookie.
 export const logoutSession = () =>
   fetchJSON<void>("/auth/logout", { method: "POST" });
+
+// What a failed logoutSession() means for the user:
+// - "gone": the session was already invalid (401), sign out locally.
+// - "pending": the backend signed the session out but is still saving it
+//   (503 with REVOCATION_PENDING), sign out locally and warn.
+// - "unconfirmed": anything else, including a 503 from a proxy or load
+//   balancer, the session may still be active, so stay signed in.
+export type LogoutFailure = "gone" | "pending" | "unconfirmed";
+
+export function classifyLogoutError(err: unknown): LogoutFailure {
+  if (!(err instanceof ApiError)) return "unconfirmed";
+  if (err.status === 401) return "gone";
+  if (err.status === 503 && err.code === ERROR_CODES.REVOCATION_PENDING) return "pending";
+  return "unconfirmed";
+}
 
 // Short-lived ticket used only to open the WebSocket connection.
 export const getWSTicket = () =>
