@@ -23,48 +23,99 @@ import type {
   UpdateScheduleRequest,
 } from "./types";
 
+import { useAuthStore } from "./auth";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("velero_token");
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// Error from the API, with the HTTP status (0 when the request never got a
+// response, e.g. the backend is unreachable) and, when the backend sent one,
+// its error code. A proxy or load balancer can answer with the same status
+// (e.g. 503) without reaching the backend, so decisions that depend on what
+// the backend did must check the code, not just the status.
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// Error codes sent by the backend in the JSON "code" field.
+export const ERROR_CODES = {
+  // Logout: cookie cleared and session refused, revocation still being saved.
+  REVOCATION_PENDING: "REVOCATION_PENDING",
+  // The backend can't check sessions yet; retry shortly.
+  SESSIONS_UNAVAILABLE: "SESSIONS_UNAVAILABLE",
+} as const;
+
+// Sends a request with the session cookie. State-changing requests also carry
+// the session's CSRF token, which the backend requires for cookie sessions.
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  const method = (init?.method || "GET").toUpperCase();
+  const headers: Record<string, string> = {
+    ...((init?.headers as Record<string, string>) || {}),
+  };
+  const csrfToken = useAuthStore.getState().csrfToken;
+  if (csrfToken && !SAFE_METHODS.has(method)) {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api${path}`, {
+      ...init,
+      headers,
+      credentials: "include",
+    });
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : "Network error", 0);
+  }
+
+  if (res.status === 401) {
+    useAuthStore.getState().logout();
+    if (
+      typeof window !== "undefined" &&
+      window.location.pathname !== "/login" &&
+      window.location.pathname !== "/auth/callback"
+    ) {
+      window.location.href = "/login";
+    }
+    throw new ApiError("Session expired", 401);
+  }
+  return res;
 }
 
 async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((init?.headers as Record<string, string>) || {}),
-  };
-  if (token && token !== "none") {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const res = await fetch(`${API_BASE}/api${path}`, {
+  const res = await request(path, {
     ...init,
-    headers,
+    headers: {
+      "Content-Type": "application/json",
+      ...((init?.headers as Record<string, string>) || {}),
+    },
   });
-
-  if (res.status === 401) {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("velero_token");
-      localStorage.removeItem("velero_username");
-      localStorage.removeItem("velero_role");
-      if (
-        window.location.pathname !== "/login" &&
-        window.location.pathname !== "/auth/callback"
-      ) {
-        window.location.href = "/login";
-      }
-    }
-    throw new Error("Session expired");
-  }
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw new ApiError(
+      body.error || `Request failed: ${res.status}`,
+      res.status,
+      typeof body.code === "string" ? body.code : undefined,
+    );
+  }
+  if (res.status === 204) {
+    return undefined as T;
   }
   return res.json();
+}
+
+async function fetchText(path: string): Promise<string> {
+  const res = await request(path);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(text || `Failed to fetch logs: ${res.statusText}`, res.status);
+  }
+  return res.text();
 }
 
 // Helper to add ?cluster=id parameter to API paths
@@ -78,14 +129,34 @@ function addClusterParam(path: string, clusterId?: string): string {
 export const getAuthConfig = () =>
   fetchJSON<{ mode: string }>("/auth/config");
 
+// Sets the HttpOnly session cookie and returns the CSRF token for it.
 export const loginBasic = (username: string, password: string) =>
-  fetchJSON<{ token: string; username: string; role: string }>("/auth/login", {
+  fetchJSON<{ username: string; role: string; csrfToken: string }>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
 
 export const getMe = () =>
-  fetchJSON<{ username: string; email: string; role: string }>("/auth/me");
+  fetchJSON<{ username: string; email?: string; role: string; csrfToken?: string }>("/auth/me");
+
+// Revokes the session on the server and clears the cookie.
+export const logoutSession = () =>
+  fetchJSON<void>("/auth/logout", { method: "POST" });
+
+// What a failed logoutSession() means for the user:
+// - "gone": the session was already invalid (401), sign out locally.
+// - "pending": the backend signed the session out but is still saving it
+//   (503 with REVOCATION_PENDING), sign out locally and warn.
+// - "unconfirmed": anything else, including a 503 from a proxy or load
+//   balancer, the session may still be active, so stay signed in.
+export type LogoutFailure = "gone" | "pending" | "unconfirmed";
+
+export function classifyLogoutError(err: unknown): LogoutFailure {
+  if (!(err instanceof ApiError)) return "unconfirmed";
+  if (err.status === 401) return "gone";
+  if (err.status === 503 && err.code === ERROR_CODES.REVOCATION_PENDING) return "pending";
+  return "unconfirmed";
+}
 
 // Short-lived ticket used only to open the WebSocket connection.
 export const getWSTicket = () =>
@@ -120,41 +191,8 @@ export const deleteBackup = (name: string, clusterId?: string) =>
     method: "DELETE",
   });
 
-export const getBackupLogs = async (
-  name: string,
-  clusterId?: string
-): Promise<string> => {
-  const token = getToken();
-  const headers: Record<string, string> = {};
-  if (token && token !== "none") {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const path = addClusterParam(`/backups/${name}/logs`, clusterId);
-  const res = await fetch(`${API_BASE}/api${path}`, { headers });
-
-  if (res.status === 401) {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("velero_token");
-      localStorage.removeItem("velero_username");
-      localStorage.removeItem("velero_role");
-      if (
-        window.location.pathname !== "/login" &&
-        window.location.pathname !== "/auth/callback"
-      ) {
-        window.location.href = "/login";
-      }
-    }
-    throw new Error("Session expired");
-  }
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(text || `Failed to fetch logs: ${res.statusText}`);
-  }
-
-  return res.text();
-};
+export const getBackupLogs = (name: string, clusterId?: string): Promise<string> =>
+  fetchText(addClusterParam(`/backups/${name}/logs`, clusterId));
 
 export const compareBackups = (backup1: string, backup2: string, clusterId?: string) =>
   fetchJSON<import("./types").BackupComparisonResponse>(
@@ -179,41 +217,8 @@ export const deleteRestore = (name: string, clusterId?: string) =>
     method: "DELETE",
   });
 
-export const getRestoreLogs = async (
-  name: string,
-  clusterId?: string
-): Promise<string> => {
-  const token = getToken();
-  const headers: Record<string, string> = {};
-  if (token && token !== "none") {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const path = addClusterParam(`/restores/${name}/logs`, clusterId);
-  const res = await fetch(`${API_BASE}/api${path}`, { headers });
-
-  if (res.status === 401) {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("velero_token");
-      localStorage.removeItem("velero_username");
-      localStorage.removeItem("velero_role");
-      if (
-        window.location.pathname !== "/login" &&
-        window.location.pathname !== "/auth/callback"
-      ) {
-        window.location.href = "/login";
-      }
-    }
-    throw new Error("Session expired");
-  }
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(text || `Failed to fetch logs: ${res.statusText}`);
-  }
-
-  return res.text();
-};
+export const getRestoreLogs = (name: string, clusterId?: string): Promise<string> =>
+  fetchText(addClusterParam(`/restores/${name}/logs`, clusterId));
 
 // Schedules
 export const listSchedules = (clusterId?: string) =>

@@ -22,6 +22,8 @@ import { ClusterSelector } from "./cluster-selector";
 import { useWebSocket } from "@/hooks/use-ws";
 import { useClusterAutoSelect } from "@/hooks/use-cluster-auto-select";
 import { useAuthStore } from "@/lib/auth";
+import { classifyLogoutError, logoutSession } from "@/lib/api";
+import { notifications } from "@mantine/notifications";
 import { useRouter, usePathname } from "next/navigation";
 import { useClusterStore } from "@/lib/cluster";
 import { useEffect } from "react";
@@ -65,7 +67,29 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   // Auto-select a cluster if none is selected or if selected was deleted
   useClusterAutoSelect();
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await logoutSession();
+    } catch (err) {
+      const outcome = classifyLogoutError(err);
+      if (outcome === "pending") {
+        // The backend cleared the cookie and refuses the session, but could
+        // not save the sign-out yet (it retries). Sign out here and say so.
+        notifications.show({
+          color: "yellow",
+          title: "Signed out on this device",
+          message: "The server could not confirm the sign-out everywhere yet; it will retry.",
+        });
+      } else if (outcome === "unconfirmed") {
+        notifications.show({
+          color: "red",
+          title: "Sign-out not confirmed",
+          message: "The server did not confirm the sign-out, so your session may still be active. Try again.",
+        });
+        return;
+      }
+      // "gone": the session was already invalid.
+    }
     logout();
     router.push("/login");
   };

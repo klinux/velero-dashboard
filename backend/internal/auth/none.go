@@ -26,3 +26,6 @@ func (p *NoneProvider) Middleware() fiber.Handler {
 		return c.Next()
 	}
 }
+
+// Sessions returns nil: there are no sessions without authentication.
+func (p *NoneProvider) Sessions() *Sessions { return nil }

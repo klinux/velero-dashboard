@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   listClusters,
   getCluster,
   createCluster,
   deleteCluster,
+  logoutSession,
+  classifyLogoutError,
 } from "@/lib/api";
+import { useAuthStore } from "@/lib/auth";
 
 // Mock fetch and localStorage
 const mockFetch = vi.fn();
@@ -142,25 +145,92 @@ describe("Cluster API", () => {
   });
 
   describe("authentication", () => {
-    it("includes Bearer token when available", async () => {
-      localStorageMock.getItem.mockReturnValue("my-jwt-token");
+    afterEach(() => useAuthStore.getState().logout());
 
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [],
-      });
+    it("sends the session cookie and never an Authorization header", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] });
 
       await listClusters();
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        "/api/clusters",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: "Bearer my-jwt-token",
-          }),
-        })
-      );
+      const [, init] = mockFetch.mock.calls[0];
+      expect(init.credentials).toBe("include");
+      expect(init.headers).not.toHaveProperty("Authorization");
+    });
+
+    it("adds the CSRF token to writes but not to reads", async () => {
+      useAuthStore.getState().setAuth("alice", "admin", "csrf-123");
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ message: "ok" }) });
+
+      await listClusters();
+      await deleteCluster("cluster-1");
+
+      expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty("X-CSRF-Token");
+      expect(mockFetch.mock.calls[1][1].headers).toMatchObject({ "X-CSRF-Token": "csrf-123" });
+    });
+
+    it("reports the HTTP status, or 0 when the server is unreachable", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "retry" }) });
+      await expect(listClusters()).rejects.toMatchObject({ name: "ApiError", status: 503, message: "retry" });
+
+      mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(listClusters()).rejects.toMatchObject({ name: "ApiError", status: 0 });
+    });
+
+    it("keeps the backend's error code", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: "saved later", code: "REVOCATION_PENDING" }),
+      });
+      await expect(logoutSession()).rejects.toMatchObject({ status: 503, code: "REVOCATION_PENDING" });
+    });
+
+    it("confirms sign-out only when the backend says so", async () => {
+      const outcome = async (res: unknown) => {
+        if (res instanceof Error) mockFetch.mockRejectedValueOnce(res);
+        else mockFetch.mockResolvedValueOnce(res);
+        try {
+          await logoutSession();
+          return "ok";
+        } catch (err) {
+          return classifyLogoutError(err);
+        }
+      };
+
+      expect(await outcome({ ok: true, status: 204, json: async () => ({}) })).toBe("ok");
+      expect(
+        await outcome({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "pending", code: "REVOCATION_PENDING" }),
+        }),
+      ).toBe("pending");
+      // A 503 from a proxy or load balancer: HTML body, no code.
+      expect(
+        await outcome({ ok: false, status: 503, json: async () => { throw new SyntaxError("not JSON"); } }),
+      ).toBe("unconfirmed");
+      // A backend 503 with another code (sessions not loaded yet).
+      expect(
+        await outcome({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "unavailable", code: "SESSIONS_UNAVAILABLE" }),
+        }),
+      ).toBe("unconfirmed");
+      expect(await outcome({ ok: false, status: 502, json: async () => ({}) })).toBe("unconfirmed");
+      expect(await outcome(new TypeError("Failed to fetch"))).toBe("unconfirmed");
+      expect(await outcome({ ok: false, status: 401, json: async () => ({}) })).toBe("gone");
+    });
+
+    it("clears the signed-in user on 401", async () => {
+      useAuthStore.getState().setAuth("alice", "admin", "csrf-123");
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+
+      await expect(listClusters()).rejects.toThrow("Session expired");
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().csrfToken).toBeNull();
     });
   });
 

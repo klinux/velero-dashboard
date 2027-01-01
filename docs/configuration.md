@@ -17,7 +17,8 @@ The backend is configured with environment variables. With Helm, most of them ar
 | `BACKEND_URL` | `http://localhost:8080` | Backend URL (used by frontend proxy) |
 | `AUTH_MODE` | `none` | Auth mode: `none`, `basic`, `oidc` |
 | `JWT_SECRET` | (auto-generated) | Secret for JWT signing (HS256) |
-| `JWT_EXPIRATION` | `24h` | JWT token expiration duration |
+| `JWT_EXPIRATION` | `24h` | Session lifetime (cookie and token expiry) |
+| `AUTH_COOKIE_SECURE` | `auto` | `Secure` flag on the session cookie: `auto` (when the request is HTTPS or `FRONTEND_URL` is `https://`), `true` or `false` |
 | `AUTH_USERS` | | Basic mode users: `user:bcrypt_hash:role,...` |
 | `OIDC_ISSUER` | | OIDC provider issuer URL |
 | `OIDC_CLIENT_ID` | | OIDC client ID |

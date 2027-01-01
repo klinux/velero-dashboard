@@ -13,6 +13,16 @@ type UserInfo struct {
 	Username string `json:"username"`
 	Email    string `json:"email,omitempty"`
 	Role     string `json:"role"`
+	// Subject is the stable identity: the Basic username, or "<iss>#<sub>"
+	// for OIDC (display names and emails can change or repeat).
+	Subject string `json:"subject,omitempty"`
+}
+
+func (u UserInfo) subject() string {
+	if u.Subject != "" {
+		return u.Subject
+	}
+	return u.Username
 }
 
 // AuthProvider is the interface for all auth backends.
@@ -20,6 +30,8 @@ type AuthProvider interface {
 	Mode() string
 	SetupRoutes(router fiber.Router)
 	Middleware() fiber.Handler
+	// Sessions returns the session manager, or nil when auth is disabled.
+	Sessions() *Sessions
 }
 
 // RoleHierarchy returns true if userRole >= requiredRole.

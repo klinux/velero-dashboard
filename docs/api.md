@@ -4,10 +4,13 @@
 |--------|------|------|-------------|
 | GET | `/healthz` | Public | Health check |
 | GET | `/api/auth/config` | Public | Auth mode configuration |
-| POST | `/api/auth/login` | Public | Basic auth login |
+| POST | `/api/auth/login` | Public | Basic auth login for the browser: sets the HttpOnly session cookie, returns `csrfToken` (never the token) |
+| POST | `/api/auth/token` | Public | Basic auth: returns a Bearer `token` and `expiresAt` for scripts; sets no cookie |
 | GET | `/api/auth/oidc/login` | Public | OIDC login redirect |
 | GET | `/api/auth/oidc/callback` | Public | OIDC callback |
-| GET | `/api/auth/me` | Viewer+ | Current user info |
+| GET | `/api/auth/me` | Viewer+ | Current user, plus `csrfToken` for cookie sessions |
+| POST | `/api/auth/logout` | Viewer+ | Revoke the current session and clear the cookie |
+| POST | `/api/auth/sessions/revoke` | Admin | Sign out one identity (`{"subject": "..."}`), a display name (`{"username": "..."}`) or everyone (`{"all": true}`) |
 | GET | `/api/auth/ws-ticket` | Viewer+ | Short-lived (30s) ticket for opening `/ws` |
 | GET | `/api/clusters` | Viewer+ | List all clusters |
 | GET | `/api/clusters/:id` | Viewer+ | Get cluster details |
@@ -40,3 +43,7 @@
 | WS | `/ws?ticket=<ticket>` | Ticket | Real-time events (tagged with cluster ID). The ticket comes from `/api/auth/ws-ticket`; the session token is not accepted in the URL, so it never ends up in proxy or access logs |
 
 **Note:** All Velero resource endpoints accept an optional `?cluster=<id>` query parameter. If omitted, the default cluster is used (for backward compatibility).
+
+**Authentication:** browsers use the `velero_session` cookie and send `X-CSRF-Token` on `POST`/`PATCH`/`DELETE`; scripts get a token from `/api/auth/token` and send `Authorization: Bearer <token>` instead (no CSRF token needed). See [Authentication](authentication.md#sessions-websocket-and-headers).
+
+**Errors:** error responses are JSON with an `error` message and, where a client must act on it, a `code`: `SESSIONS_UNAVAILABLE` (`503`, the backend hasn't read its revocation list yet; retry after `Retry-After`) and `REVOCATION_PENDING` (`503` from `/api/auth/logout`, signed out but not saved yet). A `503` without a `code` did not come from the backend.
