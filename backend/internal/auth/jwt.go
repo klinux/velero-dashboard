@@ -125,6 +125,10 @@ func (m *JWTManager) GenerateWSTicket(user UserInfo, session *Claims) (string, e
 		Role:     user.Role,
 	}
 	if session != nil {
+		// A ticket never outlives its session.
+		if session.ExpiresAt != nil && session.ExpiresAt.Before(claims.ExpiresAt.Time) {
+			claims.ExpiresAt = session.ExpiresAt
+		}
 		claims.Subject = session.Subject
 		claims.SessionID = session.ID
 		claims.SessionIssuedAt = session.IssuedAt

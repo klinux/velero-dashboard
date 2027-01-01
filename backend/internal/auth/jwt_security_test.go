@@ -124,3 +124,30 @@ func TestWSTicketWithoutSessionIsRefused(t *testing.T) {
 		t.Error("a ticket with no session must not yield an owner")
 	}
 }
+
+func TestWSTicketNeverOutlivesItsSession(t *testing.T) {
+	for _, ttl := range []time.Duration{5 * time.Second, time.Hour} {
+		t.Run(ttl.String(), func(t *testing.T) {
+			m := NewJWTManager("secret", ttl)
+			user := UserInfo{Username: "alice", Role: RoleViewer}
+			_, sess, err := m.GenerateSession(user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := m.GenerateWSTicket(user, sess)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket, err := m.ValidateWSTicket(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if over := ticket.ExpiresAt.Sub(sess.ExpiresAt.Time); over > 0 {
+				t.Errorf("ticket expires %v after its session", over)
+			}
+			if ticket.ExpiresAt.Sub(ticket.IssuedAt.Time) > WSTicketTTL {
+				t.Error("ticket lifetime exceeds WSTicketTTL")
+			}
+		})
+	}
+}

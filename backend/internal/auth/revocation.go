@@ -83,9 +83,12 @@ func (r *Revocations) refresh(ctx context.Context) {
 	st.Merge(r.state)
 	st.Prune(time.Now())
 	r.state = st
+	// st is now shared: revocations may change it as soon as the lock is
+	// released, so read what the log needs first.
+	sessionCount, userCount := len(st.Sessions), len(st.Users)
 	r.mu.Unlock()
 	if !r.loaded.Swap(true) {
-		r.logger.Info("Session revocation list loaded", zap.Int("sessions", len(st.Sessions)), zap.Int("users", len(st.Users)))
+		r.logger.Info("Session revocation list loaded", zap.Int("sessions", sessionCount), zap.Int("users", userCount))
 	}
 }
 

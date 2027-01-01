@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -137,4 +138,26 @@ func loginStatus(t *testing.T, env *testEnv, user string) (int, string) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
+}
+
+// Revocations arriving right as the first load succeeds must not race with
+// it (run with -race).
+func TestRevocationsDuringFirstLoadDontRace(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	store.failLoad.Store(true)
+	r := NewRevocations(t.Context(), store, zap.NewNop())
+	store.failLoad.Store(false)
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("the first read was not retried within 5s")
+		}
+		runtime.Gosched()
+	}
+	if err := r.RevokeSession(t.Context(), "existing", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RevokeSubject(t.Context(), "alice"); err != nil {
+		t.Fatal(err)
+	}
 }
