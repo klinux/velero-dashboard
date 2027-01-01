@@ -81,7 +81,7 @@ The dashboard supports three auth modes configured via the `AUTH_MODE` environme
 
 | Mode | Description |
 |------|-------------|
-| `none` | No authentication (default, backward compatible). All users get admin access. |
+| `none` | No authentication (default, backward compatible). **Every visitor gets full admin access** — only use on a trusted network. |
 | `basic` | Local username/password authentication with bcrypt hashes |
 | `oidc` | OpenID Connect provider (Google, Okta, Keycloak, Azure AD, etc.) |
 
@@ -119,6 +119,8 @@ OIDC_OPERATOR_GROUPS="velero-operators"
 OIDC_DEFAULT_ROLE="viewer"
 ```
 
+The OIDC flow uses `state`, `nonce` and PKCE (S256). Set `FRONTEND_URL` to the public URL of the dashboard: after login the backend redirects to `FRONTEND_URL/auth/callback` with the session token in the URL fragment, which is never sent to servers or written to proxy logs.
+
 Groups from the OIDC token's `groups` claim are mapped to roles. Users matching `OIDC_ADMIN_GROUPS` get admin, `OIDC_OPERATOR_GROUPS` get operator, all others get the default role.
 
 ## Multi-Cluster Support
@@ -141,7 +143,7 @@ Upload or paste a standard kubeconfig file. Works best for:
 #### 2. Service Account Token (Recommended for Managed Clusters)
 Authenticate using API server URL + bearer token + CA certificate. Ideal for:
 - **Managed Kubernetes services** (GKE, EKS, AKS)
-- Clusters with exec-based authentication plugins that don't work in server environments
+- Clusters with exec-based authentication plugins (kubeconfigs added through the UI/API may not use `exec` or `auth-provider` plugins, nor reference local files such as `tokenFile` or certificate paths — use embedded `*-data` fields)
 - Long-lived credentials without CLI tool dependencies
 - Fine-grained RBAC control
 
@@ -348,9 +350,12 @@ The backend reads your local `~/.kube/config` and connects to the current contex
 | `VELERO_NAMESPACE` | `velero` | Namespace where Velero is installed (legacy mode) |
 | `CLUSTER_STORAGE_TYPE` | `sqlite` | Cluster storage: `sqlite` or `kubernetes` |
 | `CLUSTER_DB_PATH` | `./clusters.db` | SQLite database path for cluster configurations |
-| `CLUSTER_ENCRYPTION_KEY` | (auto-generated) | AES-256 encryption key for credentials (base64, 32 bytes) |
+| `CLUSTER_ENCRYPTION_KEY` | (auto-generated) | AES-256 encryption key for credentials, at least 32 characters (`openssl rand -base64 32`). Shorter keys are rejected. |
 | `SERVER_PORT` | `8080` | Backend API port |
-| `SERVER_ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins |
+| `SERVER_ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins; also accepted as WebSocket origins (same-origin is always accepted) |
+| `SERVER_TRUSTED_PROXIES` | | Comma-separated IPs/CIDRs of your ingress/proxy. When set, the client IP for rate limiting comes from `X-Forwarded-For`, trusted only from these proxies |
+| `FRONTEND_URL` | `http://localhost:3001` | Public URL of the frontend, used for the OIDC redirect after login |
+| `NOTIFICATION_ALLOW_PRIVATE_WEBHOOKS` | `false` | Allow webhooks to private addresses (10.x, 192.168.x, …). Loopback and cloud metadata addresses are always blocked |
 | `BACKEND_URL` | `http://localhost:8080` | Backend URL (used by frontend proxy) |
 | `AUTH_MODE` | `none` | Auth mode: `none`, `basic`, `oidc` |
 | `JWT_SECRET` | (auto-generated) | Secret for JWT signing (HS256) |

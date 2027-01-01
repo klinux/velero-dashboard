@@ -103,6 +103,11 @@ func (h *ClusterHandler) Create(c *fiber.Ctx) error {
 			zap.String("apiServer", req.APIServer))
 	}
 
+	// Reject kubeconfigs that could run commands or read local files.
+	if err := cluster.ValidateKubeconfig(req.Kubeconfig); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+
 	// Store cluster
 	newCluster, err := h.manager.GetStore().Create(c.Context(), req)
 	if err != nil {
@@ -188,6 +193,13 @@ func (h *ClusterHandler) Update(c *fiber.Ctx) error {
 		h.logger.Info("Converted token-based auth to kubeconfig for update",
 			zap.String("id", id),
 			zap.String("apiServer", *req.APIServer))
+	}
+
+	if req.Kubeconfig != nil {
+		// Reject kubeconfigs that could run commands or read local files.
+		if err := cluster.ValidateKubeconfig(*req.Kubeconfig); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 
 	// Update in store

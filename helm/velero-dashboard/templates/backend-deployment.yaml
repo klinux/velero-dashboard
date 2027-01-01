@@ -17,8 +17,15 @@ spec:
       labels:
         {{- include "velero-dashboard.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: backend
+      annotations:
+        # Restart pods when chart-managed credentials change.
+        checksum/auth: {{ printf "%s|%s|%s" .Values.auth.jwtSecret .Values.auth.users .Values.auth.oidc.clientSecret | sha256sum }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
@@ -28,52 +35,69 @@ spec:
               protocol: TCP
           env:
             - name: SERVER_PORT
-              value: "{{ .Values.backend.port }}"
+              value: {{ .Values.backend.port | quote }}
             - name: VELERO_NAMESPACE
-              value: "{{ .Values.velero.namespace }}"
+              value: {{ .Values.velero.namespace | quote }}
             - name: SERVER_ALLOWED_ORIGINS
-              value: "{{ .Values.env.SERVER_ALLOWED_ORIGINS }}"
+              value: {{ .Values.env.SERVER_ALLOWED_ORIGINS | quote }}
+            {{- if .Values.env.SERVER_TRUSTED_PROXIES }}
+            - name: SERVER_TRUSTED_PROXIES
+              value: {{ .Values.env.SERVER_TRUSTED_PROXIES | quote }}
+            {{- end }}
             {{- if .Values.env.FRONTEND_URL }}
             - name: FRONTEND_URL
-              value: "{{ .Values.env.FRONTEND_URL }}"
+              value: {{ .Values.env.FRONTEND_URL | quote }}
+            {{- end }}
+            {{- if .Values.env.NOTIFICATION_ALLOW_PRIVATE_WEBHOOKS }}
+            - name: NOTIFICATION_ALLOW_PRIVATE_WEBHOOKS
+              value: "true"
             {{- end }}
             - name: AUTH_MODE
-              value: "{{ .Values.auth.mode }}"
-            {{- if .Values.auth.jwtSecret }}
+              value: {{ .Values.auth.mode | quote }}
+            # Credentials come from a Secret, never as plain values in the Deployment.
             - name: JWT_SECRET
-              value: "{{ .Values.auth.jwtSecret }}"
-            {{- end }}
-            - name: JWT_EXPIRATION
-              value: "{{ .Values.auth.jwtExpiration }}"
-            {{- if .Values.auth.users }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "velero-dashboard.authSecretName" . }}
+                  key: JWT_SECRET
+                  optional: true
             - name: AUTH_USERS
-              value: "{{ .Values.auth.users }}"
-            {{- end }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "velero-dashboard.authSecretName" . }}
+                  key: AUTH_USERS
+                  optional: true
+            - name: JWT_EXPIRATION
+              value: {{ .Values.auth.jwtExpiration | quote }}
             {{- if .Values.auth.oidc.issuer }}
             - name: OIDC_ISSUER
-              value: "{{ .Values.auth.oidc.issuer }}"
+              value: {{ .Values.auth.oidc.issuer | quote }}
             - name: OIDC_CLIENT_ID
-              value: "{{ .Values.auth.oidc.clientId }}"
+              value: {{ .Values.auth.oidc.clientId | quote }}
             - name: OIDC_CLIENT_SECRET
-              value: "{{ .Values.auth.oidc.clientSecret }}"
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "velero-dashboard.authSecretName" . }}
+                  key: OIDC_CLIENT_SECRET
+                  optional: true
             - name: OIDC_REDIRECT_URL
-              value: "{{ .Values.auth.oidc.redirectUrl }}"
+              value: {{ .Values.auth.oidc.redirectUrl | quote }}
             - name: OIDC_ROLE_CLAIM
-              value: "{{ .Values.auth.oidc.roleClaim }}"
+              value: {{ .Values.auth.oidc.roleClaim | quote }}
             - name: OIDC_ADMIN_GROUPS
-              value: "{{ .Values.auth.oidc.adminGroups }}"
+              value: {{ .Values.auth.oidc.adminGroups | quote }}
             - name: OIDC_OPERATOR_GROUPS
-              value: "{{ .Values.auth.oidc.operatorGroups }}"
+              value: {{ .Values.auth.oidc.operatorGroups | quote }}
             - name: OIDC_DEFAULT_ROLE
-              value: "{{ .Values.auth.oidc.defaultRole }}"
+              value: {{ .Values.auth.oidc.defaultRole | quote }}
             {{- end }}
             # Multi-cluster storage
             - name: CLUSTER_STORAGE_TYPE
-              value: "{{ .Values.cluster.storageType }}"
+              value: {{ .Values.cluster.storageType | quote }}
             - name: CLUSTER_K8S_NAMESPACE
-              value: "{{ .Values.velero.namespace }}"
+              value: {{ .Values.velero.namespace | quote }}
             - name: CLUSTER_CONFIGMAP_NAME
-              value: "{{ .Values.cluster.configMapName }}"
+              value: {{ .Values.cluster.configMapName | quote }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -92,3 +116,5 @@ spec:
             runAsNonRoot: true
             runAsUser: 65532
             allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

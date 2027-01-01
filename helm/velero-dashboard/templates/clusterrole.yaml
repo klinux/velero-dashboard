@@ -28,10 +28,7 @@ rules:
       - podvolumebackups
       - podvolumerestores
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Core resources (pods, namespaces, PVs)
-  - apiGroups: [""]
-    resources: ["pods", "pods/log", "namespaces", "persistentvolumes", "persistentvolumeclaims"]
-    verbs: ["get", "list", "watch"]
+{{- if .Values.rbac.namespaced }}
   # Dashboard cluster storage (ConfigMap + Secrets for multi-cluster config)
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -39,3 +36,4 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+{{- end }}

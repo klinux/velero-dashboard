@@ -53,6 +53,7 @@ client_secrets.json
 credentials.json
 *-credentials.yaml
 *-secret.yaml
+!/helm/velero-dashboard/templates/auth-secret.yaml
 
 # Kubernetes
 kubeconfig

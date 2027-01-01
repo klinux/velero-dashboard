@@ -19,6 +19,7 @@ type ServerConfig struct {
 	Host           string
 	Port           string
 	AllowedOrigins string
+	TrustedProxies string // comma-separated IPs/CIDRs of proxies allowed to set X-Forwarded-For
 }
 
 func (s ServerConfig) Address() string {
@@ -38,25 +39,26 @@ type ClusterConfig struct {
 }
 
 type AuthConfig struct {
-	Mode              string
-	JWTSecret         string
-	JWTExpiration     time.Duration
-	Users             string // basic mode: "user:hash:role,..."
-	OIDCIssuer        string
-	OIDCClientID      string
-	OIDCClientSecret  string
-	OIDCRedirectURL   string
-	OIDCRoleClaim     string
-	OIDCAdminGroups   string
+	Mode               string
+	JWTSecret          string
+	JWTExpiration      time.Duration
+	Users              string // basic mode: "user:hash:role,..."
+	OIDCIssuer         string
+	OIDCClientID       string
+	OIDCClientSecret   string
+	OIDCRedirectURL    string
+	OIDCRoleClaim      string
+	OIDCAdminGroups    string
 	OIDCOperatorGroups string
-	OIDCDefaultRole   string
-	FrontendURL       string
+	OIDCDefaultRole    string
+	FrontendURL        string
 }
 
 func LoadConfig() (*Config, error) {
 	viper.SetDefault("SERVER_HOST", "0.0.0.0")
 	viper.SetDefault("SERVER_PORT", "8080")
 	viper.SetDefault("SERVER_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001")
+	viper.SetDefault("SERVER_TRUSTED_PROXIES", "")
 	viper.SetDefault("VELERO_NAMESPACE", "velero")
 	viper.SetDefault("KUBECONFIG", "")
 
@@ -95,6 +97,7 @@ func LoadConfig() (*Config, error) {
 			Host:           viper.GetString("SERVER_HOST"),
 			Port:           viper.GetString("SERVER_PORT"),
 			AllowedOrigins: viper.GetString("SERVER_ALLOWED_ORIGINS"),
+			TrustedProxies: viper.GetString("SERVER_TRUSTED_PROXIES"),
 		},
 		Velero: VeleroConfig{
 			Namespace: viper.GetString("VELERO_NAMESPACE"),
@@ -108,19 +111,19 @@ func LoadConfig() (*Config, error) {
 			ConfigMapName: viper.GetString("CLUSTER_CONFIGMAP_NAME"),
 		},
 		Auth: AuthConfig{
-			Mode:              viper.GetString("AUTH_MODE"),
-			JWTSecret:         viper.GetString("JWT_SECRET"),
-			JWTExpiration:     expiration,
-			Users:             viper.GetString("AUTH_USERS"),
-			OIDCIssuer:        viper.GetString("OIDC_ISSUER"),
-			OIDCClientID:      viper.GetString("OIDC_CLIENT_ID"),
-			OIDCClientSecret:  viper.GetString("OIDC_CLIENT_SECRET"),
-			OIDCRedirectURL:   viper.GetString("OIDC_REDIRECT_URL"),
-			OIDCRoleClaim:     viper.GetString("OIDC_ROLE_CLAIM"),
-			OIDCAdminGroups:   viper.GetString("OIDC_ADMIN_GROUPS"),
+			Mode:               viper.GetString("AUTH_MODE"),
+			JWTSecret:          viper.GetString("JWT_SECRET"),
+			JWTExpiration:      expiration,
+			Users:              viper.GetString("AUTH_USERS"),
+			OIDCIssuer:         viper.GetString("OIDC_ISSUER"),
+			OIDCClientID:       viper.GetString("OIDC_CLIENT_ID"),
+			OIDCClientSecret:   viper.GetString("OIDC_CLIENT_SECRET"),
+			OIDCRedirectURL:    viper.GetString("OIDC_REDIRECT_URL"),
+			OIDCRoleClaim:      viper.GetString("OIDC_ROLE_CLAIM"),
+			OIDCAdminGroups:    viper.GetString("OIDC_ADMIN_GROUPS"),
 			OIDCOperatorGroups: viper.GetString("OIDC_OPERATOR_GROUPS"),
-			OIDCDefaultRole:   viper.GetString("OIDC_DEFAULT_ROLE"),
-			FrontendURL:       viper.GetString("FRONTEND_URL"),
+			OIDCDefaultRole:    viper.GetString("OIDC_DEFAULT_ROLE"),
+			FrontendURL:        viper.GetString("FRONTEND_URL"),
 		},
 	}, nil
 }

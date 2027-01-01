@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"net/url"
 	"strings"
@@ -86,18 +87,33 @@ func (p *OIDCProvider) Middleware() fiber.Handler {
 	return RequireAuth(p.jwtMgr, p.logger)
 }
 
+const oidcFlowCookie = "oidc_flow"
+
+func (p *OIDCProvider) secureCookies(c *fiber.Ctx) bool {
+	return c.Protocol() == "https" || strings.HasPrefix(p.cfg.RedirectURL, "https://")
+}
+
 func (p *OIDCProvider) login(c *fiber.Ctx) error {
 	state := generateState()
+	nonce := generateState()
+	verifier := oauth2.GenerateVerifier()
 
+	// state, nonce and PKCE verifier travel together in one short-lived,
+	// HttpOnly cookie bound to this browser.
 	c.Cookie(&fiber.Cookie{
-		Name:     "oidc_state",
-		Value:    state,
+		Name:     oidcFlowCookie,
+		Value:    state + "." + nonce + "." + verifier,
+		Path:     "/api/auth/oidc",
 		MaxAge:   300, // 5 minutes
 		HTTPOnly: true,
+		Secure:   p.secureCookies(c),
 		SameSite: "Lax",
 	})
 
-	authURL := p.oauth2Config.AuthCodeURL(state)
+	authURL := p.oauth2Config.AuthCodeURL(state,
+		oidc.Nonce(nonce),
+		oauth2.S256ChallengeOption(verifier),
+	)
 	return c.Redirect(authURL, fiber.StatusTemporaryRedirect)
 }
 
@@ -109,21 +125,31 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing code parameter"})
 	}
 
-	expectedState := c.Cookies("oidc_state")
-	if expectedState != "" && state != expectedState {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid state parameter"})
-	}
+	flow := strings.SplitN(c.Cookies(oidcFlowCookie), ".", 3)
 
-	// Clear state cookie
+	// Clear the flow cookie whatever happens next: it is single-use.
 	c.Cookie(&fiber.Cookie{
-		Name:     "oidc_state",
+		Name:     oidcFlowCookie,
 		Value:    "",
+		Path:     "/api/auth/oidc",
 		MaxAge:   -1,
 		HTTPOnly: true,
+		Secure:   p.secureCookies(c),
+		SameSite: "Lax",
 	})
 
-	ctx := context.Background()
-	oauth2Token, err := p.oauth2Config.Exchange(ctx, code)
+	// The state cookie is mandatory: without it the login was not started by
+	// this browser (login CSRF).
+	if len(flow) != 3 || state == "" ||
+		subtle.ConstantTimeCompare([]byte(state), []byte(flow[0])) != 1 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid state parameter"})
+	}
+	expectedNonce, verifier := flow[1], flow[2]
+
+	ctx, cancel := context.WithTimeout(c.UserContext(), 15*time.Second)
+	defer cancel()
+
+	oauth2Token, err := p.oauth2Config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		p.logger.Error("OIDC token exchange failed", zap.Error(err))
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "token exchange failed"})
@@ -137,6 +163,11 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 	idToken, err := p.verifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		p.logger.Error("OIDC token verification failed", zap.Error(err))
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "token verification failed"})
+	}
+
+	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(expectedNonce)) != 1 {
+		p.logger.Warn("OIDC nonce mismatch")
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "token verification failed"})
 	}
 
@@ -159,9 +190,11 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate token"})
 	}
 
-	// Redirect to frontend callback with token
-	frontendCallback := p.cfg.FrontendURL + "/auth/callback?token=" + url.QueryEscape(token)
-	return c.Redirect(frontendCallback, fiber.StatusTemporaryRedirect)
+	// Hand the token to the frontend in the URL fragment: fragments are never
+	// sent to servers, so the token stays out of proxy/ingress access logs and
+	// Referer headers. The callback page removes it from browser history.
+	frontendCallback := strings.TrimRight(p.cfg.FrontendURL, "/") + "/auth/callback#token=" + url.QueryEscape(token)
+	return c.Redirect(frontendCallback, fiber.StatusSeeOther)
 }
 
 func (p *OIDCProvider) me(c *fiber.Ctx) error {

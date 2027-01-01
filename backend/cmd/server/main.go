@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -115,10 +116,24 @@ func main() {
 	}
 	zapLogger.Info("Auth mode configured", zap.String("mode", authProvider.Mode()))
 
-	app := fiber.New(fiber.Config{
+	fiberCfg := fiber.Config{
 		AppName:      "Velero Dashboard API",
 		ServerHeader: "velero-dashboard",
-	})
+	}
+	// Behind an ingress/proxy every request comes from the proxy IP. Only trust
+	// X-Forwarded-For from explicitly configured proxies, so clients can't spoof
+	// their IP to dodge the rate limiter.
+	if trusted := splitTrim(cfg.Server.TrustedProxies); len(trusted) > 0 {
+		fiberCfg.ProxyHeader = fiber.HeaderXForwardedFor
+		fiberCfg.EnableTrustedProxyCheck = true
+		fiberCfg.TrustedProxies = trusted
+	}
+	app := fiber.New(fiberCfg)
+
+	if authProvider.Mode() == "none" {
+		zapLogger.Warn("AUTH_MODE=none: every request is treated as an anonymous ADMIN. " +
+			"Do not expose this dashboard outside a trusted network; use AUTH_MODE=basic or oidc.")
+	}
 
 	app.Use(recover.New())
 	app.Use(logger.New())
@@ -137,8 +152,24 @@ func main() {
 				"error": "Rate limit exceeded. Try again later.",
 			})
 		},
-		SkipFailedRequests: true,
 	}))
+
+	// Stricter limit on credential endpoints: 10 failed attempts per minute per IP.
+	loginLimiter := limiter.New(limiter.Config{
+		Max:                    10,
+		Expiration:             1 * time.Minute,
+		SkipSuccessfulRequests: true,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			return "login:" + c.IP()
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"error": "Too many login attempts. Try again later.",
+			})
+		},
+	})
+	app.Post("/api/auth/login", loginLimiter)
+	app.Get("/api/auth/oidc/callback", loginLimiter)
 
 	// ── Public routes (no auth) ─────────────────────────────────
 
@@ -219,11 +250,23 @@ func main() {
 
 	// ── WebSocket ───────────────────────────────────────────────
 
+	allowedOrigins := splitTrim(cfg.Server.AllowedOrigins)
 	app.Use("/ws", func(c *fiber.Ctx) error {
-		if websocket.IsWebSocketUpgrade(c) {
-			return c.Next()
+		if !websocket.IsWebSocketUpgrade(c) {
+			return fiber.ErrUpgradeRequired
 		}
-		return fiber.ErrUpgradeRequired
+		// Browsers don't apply CORS to WebSockets: reject cross-site pages.
+		if !wsOriginAllowed(c.Get(fiber.HeaderOrigin), string(c.Request().Host()), allowedOrigins) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "origin not allowed"})
+		}
+		// Browsers can't set headers on WebSocket requests, so the JWT comes
+		// as the "token" query parameter.
+		if authProvider.Mode() != "none" {
+			if _, err := jwtMgr.Validate(c.Query("token")); err != nil {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired token"})
+			}
+		}
+		return c.Next()
 	})
 	app.Get("/ws", websocket.New(handlers.WS.Handle))
 
@@ -278,6 +321,27 @@ func initAuthProvider(cfg config.AuthConfig, jwtMgr *auth.JWTManager, logger *za
 	default:
 		return auth.NewNoneProvider(), nil
 	}
+}
+
+// wsOriginAllowed accepts requests without an Origin (non-browser clients),
+// same-origin requests, and origins listed in SERVER_ALLOWED_ORIGINS.
+func wsOriginAllowed(origin, host string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, host) {
+		return true
+	}
+	for _, a := range allowed {
+		if a == "*" || strings.EqualFold(strings.TrimRight(a, "/"), origin) {
+			return true
+		}
+	}
+	return false
 }
 
 func splitTrim(s string) []string {

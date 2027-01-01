@@ -89,9 +89,15 @@ func setupCipher(key string, logger *zap.Logger) (cipher.AEAD, error) {
 
 	// Ensure key is 32 bytes for AES-256
 	keyBytes := []byte(key)
-	if len(keyBytes) != 32 {
-		// Pad or truncate to 32 bytes
-		keyBytes = []byte(fmt.Sprintf("%032s", key)[:32])
+	if len(keyBytes) < 32 {
+		// Short keys used to be silently padded with spaces, turning e.g.
+		// "secret" into a trivially guessable AES key. Refuse them.
+		return nil, fmt.Errorf("CLUSTER_ENCRYPTION_KEY must be at least 32 bytes (got %d); generate one with: openssl rand -base64 32", len(keyBytes))
+	}
+	if len(keyBytes) > 32 {
+		// Longer keys (e.g. 44-char base64 from `openssl rand -base64 32`)
+		// are truncated to 32 bytes, as before, so existing databases still decrypt.
+		keyBytes = keyBytes[:32]
 	}
 
 	block, err := aes.NewCipher(keyBytes)
