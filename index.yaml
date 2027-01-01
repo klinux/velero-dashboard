@@ -2,6 +2,30 @@ apiVersion: v1
 entries:
   velero-dashboard:
   - apiVersion: v2
+    appVersion: 1.4.1
+    created: "2027-01-01T04:58:26.254441436Z"
+    description: Web dashboard for managing Velero backups in Kubernetes
+    digest: 3602ed7b24bc9bb1fa0cee69610df5a32d3c7f8014c33b810e3da277719aab43
+    home: https://github.com/klinux/velero-dashboard
+    icon: https://raw.githubusercontent.com/klinux/velero-dashboard/main/frontend/public/favicon.svg
+    keywords:
+    - velero
+    - backup
+    - kubernetes
+    - dashboard
+    - multi-cluster
+    - monitoring
+    maintainers:
+    - name: Kleber Rocha
+      url: https://github.com/klinux
+    name: velero-dashboard
+    sources:
+    - https://github.com/klinux/velero-dashboard
+    type: application
+    urls:
+    - https://github.com/klinux/velero-dashboard/releases/download/v1.4.1/velero-dashboard-1.4.1.tgz
+    version: 1.4.1
+  - apiVersion: v2
     appVersion: 1.4.0
     created: "2027-01-01T04:09:01.144592382Z"
     description: Web dashboard for managing Velero backups in Kubernetes
@@ -169,4 +193,4 @@ entries:
     urls:
     - https://github.com/klinux/velero-dashboard/releases/download/v1.1.2/velero-dashboard-1.1.2.tgz
     version: 1.1.2
-generated: "2027-01-01T04:09:01.144056201Z"
+generated: "2027-01-01T04:58:26.253940288Z"
