@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Center, Loader, Text, Stack } from "@mantine/core";
 import { useAuthStore, type Role } from "@/lib/auth";
@@ -10,9 +10,23 @@ export default function AuthCallbackPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setAuth } = useAuthStore();
+  const handled = useRef(false);
 
   useEffect(() => {
-    const token = searchParams.get("token");
+    // Run once: clearing the URL below changes searchParams and would
+    // otherwise re-trigger this effect without a token.
+    if (handled.current) return;
+    handled.current = true;
+
+    // The backend puts the token in the URL fragment (never sent to servers or
+    // logged by proxies). The query parameter is only a fallback for older
+    // backends during a rolling upgrade.
+    const hashToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    const token = hashToken || searchParams.get("token");
+
+    // Remove the token from the address bar and browser history right away.
+    window.history.replaceState(null, "", window.location.pathname);
+
     if (!token) {
       router.push("/login");
       return;

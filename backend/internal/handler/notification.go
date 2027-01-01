@@ -44,6 +44,9 @@ func (h *NotificationHandler) CreateWebhook(c *fiber.Ctx) error {
 	if req.URL == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "url is required"})
 	}
+	if err := notification.ValidateWebhookURL(req.URL); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	if req.Type == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "type is required"})
 	}
@@ -70,6 +73,12 @@ func (h *NotificationHandler) UpdateWebhook(c *fiber.Ctx) error {
 	var req notification.UpdateWebhookRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+
+	if req.URL != nil {
+		if err := notification.ValidateWebhookURL(*req.URL); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 
 	if err := h.notifMgr.Store().Update(c.Context(), id, req); err != nil {

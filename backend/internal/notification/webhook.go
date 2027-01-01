@@ -37,6 +37,10 @@ func (s *GenericWebhookSender) Send(ctx context.Context, url string, event Notif
 }
 
 func sendJSON(ctx context.Context, url string, payload interface{}) error {
+	if err := ValidateWebhookURL(url); err != nil {
+		return err
+	}
+
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal payload: %w", err)
@@ -51,12 +55,12 @@ func sendJSON(ctx context.Context, url string, payload interface{}) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := getWebhookClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)

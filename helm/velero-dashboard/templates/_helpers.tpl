@@ -21,3 +21,12 @@ app.kubernetes.io/part-of: velero-dashboard
 app.kubernetes.io/name: {{ include "velero-dashboard.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/* Name of the Secret holding auth credentials (chart-managed or existing). */}}
+{{- define "velero-dashboard.authSecretName" -}}
+{{- if .Values.auth.existingSecret }}
+{{- .Values.auth.existingSecret }}
+{{- else }}
+{{- printf "%s-auth" (include "velero-dashboard.fullname" .) }}
+{{- end }}
+{{- end }}

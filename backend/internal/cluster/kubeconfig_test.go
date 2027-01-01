@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 func TestTokenToKubeconfigBasic(t *testing.T) {
@@ -93,5 +95,82 @@ func TestTokenToKubeconfigIsValidYAML(t *testing.T) {
 	}
 	if !strings.Contains(kc, "users:") {
 		t.Error("Missing users section")
+	}
+}
+
+func TestTokenToKubeconfigRejectsYAMLInjection(t *testing.T) {
+	// A token with newlines used to inject an exec credential plugin into the
+	// generated YAML, which client-go would then run.
+	injected := "x\n    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: /bin/id"
+	kc := TokenToKubeconfig("c", "https://1.2.3.4", injected, "", false)
+
+	if err := ValidateKubeconfig(kc); err != nil {
+		t.Fatalf("generated kubeconfig should be valid, got %v", err)
+	}
+	cfg, err := clientcmd.Load([]byte(kc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthInfos["c"].Exec != nil {
+		t.Fatal("token input injected an exec plugin")
+	}
+	if cfg.AuthInfos["c"].Token != injected {
+		t.Fatal("token should be preserved verbatim as a string")
+	}
+
+	// Same for the cluster name and server fields.
+	kc = TokenToKubeconfig("c\nusers: []", "https://x\n  insecure-skip-tls-verify: true", "t", "", false)
+	cfg, err = clientcmd.Load([]byte(kc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cfg.Clusters {
+		if c.InsecureSkipTLSVerify {
+			t.Fatal("server input injected insecure-skip-tls-verify")
+		}
+	}
+}
+
+func TestValidateKubeconfig(t *testing.T) {
+	base := func(user string) string {
+		return `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://k8s.example.com
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+current-context: c
+users:
+- name: u
+  user:
+` + user
+	}
+
+	tests := []struct {
+		name    string
+		kc      string
+		wantErr bool
+	}{
+		{"token ok", base("    token: abc\n"), false},
+		{"exec", base("    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: /bin/sh\n"), true},
+		{"auth-provider", base("    auth-provider:\n      name: gcp\n"), true},
+		{"tokenFile", base("    tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token\n"), true},
+		{"client cert path", base("    client-certificate: /etc/passwd\n"), true},
+		{"client key path", base("    client-key: /etc/passwd\n"), true},
+		{"ca path", strings.Replace(base("    token: abc\n"), "server: https://k8s.example.com", "server: https://k8s.example.com\n    certificate-authority: /etc/passwd", 1), true},
+		{"non-http server", strings.Replace(base("    token: abc\n"), "https://k8s.example.com", "unix:///var/run/docker.sock", 1), true},
+		{"empty", "", true},
+		{"garbage", "::not yaml::", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateKubeconfig(tt.kc)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ValidateKubeconfig() err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
 	}
 }

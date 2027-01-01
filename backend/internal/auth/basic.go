@@ -8,6 +8,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// dummyHash is compared against when the username is unknown, to equalize timing.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("velero-dashboard-dummy-password"), bcrypt.DefaultCost)
+
 type localUser struct {
 	Username     string
 	PasswordHash string
@@ -58,6 +61,9 @@ func (p *BasicProvider) login(c *fiber.Ctx) error {
 
 	user, ok := p.users[req.Username]
 	if !ok {
+		// Run a bcrypt comparison anyway so response time doesn't reveal
+		// whether the username exists.
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
 		p.logger.Debug("Login attempt for unknown user", zap.String("username", req.Username))
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid credentials"})
 	}

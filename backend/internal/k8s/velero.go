@@ -1,12 +1,12 @@
 package k8s
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -269,35 +269,14 @@ func (c *Client) GetRestoreLogs(ctx context.Context, restoreName string) (string
 	}
 
 download:
-	resp, err := http.Get(downloadURL)
-	if err != nil {
-		return "", fmt.Errorf("failed to download logs: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+	logBytes, err := fetchLogs(ctx, downloadURL)
 
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read response body: %w", err)
-	}
-
-	var logBytes []byte
-	if len(bodyBytes) > 2 && bodyBytes[0] == 0x1f && bodyBytes[1] == 0x8b {
-		gzReader, err := gzip.NewReader(strings.NewReader(string(bodyBytes)))
-		if err != nil {
-			return "", fmt.Errorf("failed to create gzip reader: %w", err)
-		}
-		defer func() { _ = gzReader.Close() }()
-
-		logBytes, err = io.ReadAll(gzReader)
-		if err != nil {
-			return "", fmt.Errorf("failed to decompress logs: %w", err)
-		}
-	} else {
-		logBytes = bodyBytes
-	}
-
+	// Clean up the DownloadRequest whether or not the download worked
 	_ = c.dynamic.Resource(DownloadRequestGVR).Namespace(c.namespace).Delete(ctx, requestName, metav1.DeleteOptions{})
 
+	if err != nil {
+		return "", err
+	}
 	return string(logBytes), nil
 }
 
@@ -970,42 +949,71 @@ func (c *Client) GetBackupLogs(ctx context.Context, backupName string) (string, 
 	}
 
 download:
-	// Download the logs from the URL
-	resp, err := http.Get(downloadURL)
+	logBytes, err := fetchLogs(ctx, downloadURL)
+
+	// Clean up the DownloadRequest whether or not the download worked
+	_ = c.dynamic.Resource(DownloadRequestGVR).Namespace(c.namespace).Delete(ctx, requestName, metav1.DeleteOptions{})
+
 	if err != nil {
-		return "", fmt.Errorf("failed to download logs: %w", err)
+		return "", err
+	}
+	return string(logBytes), nil
+}
+
+// Limits for log downloads. The URL comes from Velero (a signed object-store
+// URL), but a huge or maliciously crafted (gzip bomb) object must not be able
+// to exhaust the dashboard's memory.
+const (
+	maxLogDownloadBytes     = 50 << 20  // 50 MiB as stored
+	maxLogDecompressedBytes = 100 << 20 // 100 MiB after gunzip
+)
+
+var logHTTPClient = &http.Client{Timeout: 60 * time.Second}
+
+// fetchLogs downloads a Velero log object, transparently gunzipping it, with
+// size limits on both the compressed and decompressed data.
+func fetchLogs(ctx context.Context, downloadURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid download URL: %w", err)
+	}
+	resp, err := logHTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to download logs: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// Read the entire response body first
-	bodyBytes, err := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("failed to download logs: status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLogDownloadBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("failed to read response body: %w", err)
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if len(body) > maxLogDownloadBytes {
+		return nil, fmt.Errorf("log file too large (over %d MiB)", maxLogDownloadBytes>>20)
 	}
 
-	// Check if the content is gzipped by looking at magic bytes (0x1f 0x8b)
-	var logBytes []byte
-	if len(bodyBytes) > 2 && bodyBytes[0] == 0x1f && bodyBytes[1] == 0x8b {
-		// Content is gzipped, decompress it
-		gzReader, err := gzip.NewReader(strings.NewReader(string(bodyBytes)))
-		if err != nil {
-			return "", fmt.Errorf("failed to create gzip reader: %w", err)
-		}
-		defer func() { _ = gzReader.Close() }()
-
-		logBytes, err = io.ReadAll(gzReader)
-		if err != nil {
-			return "", fmt.Errorf("failed to decompress logs: %w", err)
-		}
-	} else {
-		// Content is not gzipped, use as-is
-		logBytes = bodyBytes
+	// Gzip magic bytes (0x1f 0x8b)
+	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
+		return body, nil
 	}
 
-	// Clean up the DownloadRequest
-	_ = c.dynamic.Resource(DownloadRequestGVR).Namespace(c.namespace).Delete(ctx, requestName, metav1.DeleteOptions{})
+	gz, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gzip reader: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
 
-	return string(logBytes), nil
+	out, err := io.ReadAll(io.LimitReader(gz, maxLogDecompressedBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decompress logs: %w", err)
+	}
+	if len(out) > maxLogDecompressedBytes {
+		return nil, fmt.Errorf("decompressed log too large (over %d MiB)", maxLogDecompressedBytes>>20)
+	}
+	return out, nil
 }
 
 // --- Parsers ---

@@ -69,10 +69,25 @@ ingress:
 env:
   SERVER_ALLOWED_ORIGINS: "http://localhost:3000"
   FRONTEND_URL: ""
+  # Comma-separated IPs/CIDRs of your ingress/proxy. When set, the client IP is
+  # taken from X-Forwarded-For (only from these proxies) for rate limiting.
+  SERVER_TRUSTED_PROXIES: ""
+  # Webhooks to private addresses (10.x, 192.168.x, ...) are blocked to prevent
+  # SSRF. Set to true to allow them, e.g. for a self-hosted chat server.
+  # Loopback and cloud metadata addresses are always blocked.
+  NOTIFICATION_ALLOW_PRIVATE_WEBHOOKS: false
 
 auth:
+  # WARNING: "none" gives every visitor full ADMIN access (create/delete
+  # backups and restores, add clusters). Only use it on a trusted network;
+  # use "basic" or "oidc" for anything reachable by others.
   mode: "none"           # none, basic, oidc
-  jwtSecret: ""          # auto-generated if empty
+  # Credentials (jwtSecret, users, oidc.clientSecret) are stored in a Secret
+  # created by the chart. To manage that Secret yourself (sealed-secrets,
+  # external-secrets, ...), set existingSecret to its name; it may contain the
+  # keys JWT_SECRET, AUTH_USERS and OIDC_CLIENT_SECRET.
+  existingSecret: ""
+  jwtSecret: ""          # auto-generated once and kept across upgrades if empty
   jwtExpiration: "24h"
   users: ""              # basic mode: "user:bcrypt_hash:role,..."
   oidc:

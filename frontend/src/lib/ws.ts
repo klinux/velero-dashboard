@@ -4,7 +4,8 @@ type EventCallback = (event: WSEvent) => void;
 
 export class WebSocketClient {
   private ws: WebSocket | null = null;
-  private url: string;
+  private baseUrl: string;
+  private closedByUser = false;
   private callbacks: Set<EventCallback> = new Set();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 2000;
@@ -13,28 +14,32 @@ export class WebSocketClient {
   constructor(url?: string) {
     const wsProtocol = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsHost = typeof window !== "undefined" ? window.location.host : "localhost:8080";
-    const base = url || `${wsProtocol}//${wsHost}/ws`;
+    this.baseUrl = url || `${wsProtocol}//${wsHost}/ws`;
+  }
 
-    // Append auth token as query param (WebSocket doesn't support custom headers in browsers)
+  // Read the token on every (re)connect so a reconnect never reuses a stale one.
+  // It goes in the query string because browsers can't set headers on WebSockets.
+  private buildUrl(): string {
     const token = typeof window !== "undefined" ? localStorage.getItem("velero_token") : null;
     if (token && token !== "none") {
-      this.url = `${base}?token=${encodeURIComponent(token)}`;
-    } else {
-      this.url = base;
+      return `${this.baseUrl}?token=${encodeURIComponent(token)}`;
     }
+    return this.baseUrl;
   }
 
   connect() {
+    this.closedByUser = false;
     if (this.ws?.readyState === WebSocket.OPEN) return;
 
     try {
-      this.ws = new WebSocket(this.url);
+      const ws = new WebSocket(this.buildUrl());
+      this.ws = ws;
 
-      this.ws.onopen = () => {
+      ws.onopen = () => {
         this.reconnectDelay = 2000;
       };
 
-      this.ws.onmessage = (event) => {
+      ws.onmessage = (event) => {
         try {
           const data: WSEvent = JSON.parse(event.data);
           this.callbacks.forEach((cb) => cb(data));
@@ -43,12 +48,15 @@ export class WebSocketClient {
         }
       };
 
-      this.ws.onclose = () => {
+      ws.onclose = () => {
+        // Only reconnect if this socket is still the current one and the
+        // caller didn't ask to disconnect (e.g. on logout or unmount).
+        if (this.closedByUser || this.ws !== ws) return;
         this.scheduleReconnect();
       };
 
-      this.ws.onerror = () => {
-        this.ws?.close();
+      ws.onerror = () => {
+        ws.close();
       };
     } catch {
       this.scheduleReconnect();
@@ -56,6 +64,7 @@ export class WebSocketClient {
   }
 
   disconnect() {
+    this.closedByUser = true;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -70,7 +79,7 @@ export class WebSocketClient {
   }
 
   private scheduleReconnect() {
-    if (this.reconnectTimer) return;
+    if (this.reconnectTimer || this.closedByUser) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.reconnectDelay = Math.min(this.reconnectDelay * 1.5, this.maxReconnectDelay);
