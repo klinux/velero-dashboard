@@ -1,4 +1,5 @@
 import type { WSEvent } from "./types";
+import { getWSTicket } from "./api";
 
 type EventCallback = (event: WSEvent) => void;
 
@@ -6,6 +7,7 @@ export class WebSocketClient {
   private ws: WebSocket | null = null;
   private baseUrl: string;
   private closedByUser = false;
+  private connecting = false;
   private callbacks: Set<EventCallback> = new Set();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 2000;
@@ -17,22 +19,40 @@ export class WebSocketClient {
     this.baseUrl = url || `${wsProtocol}//${wsHost}/ws`;
   }
 
-  // Read the token on every (re)connect so a reconnect never reuses a stale one.
-  // It goes in the query string because browsers can't set headers on WebSockets.
-  private buildUrl(): string {
-    const token = typeof window !== "undefined" ? localStorage.getItem("velero_token") : null;
-    if (token && token !== "none") {
-      return `${this.baseUrl}?token=${encodeURIComponent(token)}`;
-    }
-    return this.baseUrl;
+  // Browsers can't set headers on WebSockets, so the credential goes in the
+  // URL. Use a fresh short-lived ticket per connection (never the session
+  // token), so what ends up in proxy access logs expires in seconds.
+  private async buildUrl(): Promise<string> {
+    const { ticket } = await getWSTicket();
+    return ticket ? `${this.baseUrl}?ticket=${encodeURIComponent(ticket)}` : this.baseUrl;
   }
 
   connect() {
     this.closedByUser = false;
-    if (this.ws?.readyState === WebSocket.OPEN) return;
+    if (
+      this.connecting ||
+      this.ws?.readyState === WebSocket.OPEN ||
+      this.ws?.readyState === WebSocket.CONNECTING
+    ) {
+      return;
+    }
 
+    this.connecting = true;
+    this.buildUrl()
+      .then((url) => {
+        this.connecting = false;
+        // disconnect() may have been called while the ticket was fetched.
+        if (!this.closedByUser) this.open(url);
+      })
+      .catch(() => {
+        this.connecting = false;
+        if (!this.closedByUser) this.scheduleReconnect();
+      });
+  }
+
+  private open(url: string) {
     try {
-      const ws = new WebSocket(this.buildUrl());
+      const ws = new WebSocket(url);
       this.ws = ws;
 
       ws.onopen = () => {
