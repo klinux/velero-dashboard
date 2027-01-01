@@ -51,7 +51,7 @@ func TestConcurrentBroadcastDoesNotPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	var received int
 	var mu sync.Mutex
 	go func() {
@@ -95,7 +95,7 @@ func TestSlowClientIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer slow.Close()
+	defer func() { _ = slow.Close() }()
 	waitClients(t, hub, 1)
 
 	// More messages than the per-client queue holds, and enough bytes to fill
@@ -121,7 +121,7 @@ func TestOversizedClientMessageDisconnects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	waitClients(t, hub, 1)
 
 	_ = conn.WriteMessage(fws.TextMessage, make([]byte, maxMessageSize*4))
