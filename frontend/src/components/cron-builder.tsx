@@ -112,8 +112,12 @@ export function CronBuilder({ value, onChange, error }: CronBuilderProps) {
   const [customDayOfMonth, setCustomDayOfMonth] = useState<string>("1");
   const [customInterval, setCustomInterval] = useState<string>("6");
 
-  // Update custom values when value changes externally
-  useEffect(() => {
+  // Update custom values when value changes externally. Adjusting state during
+  // render (instead of in an effect) avoids an extra cascading render.
+  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
+  const [synced, setSynced] = useState({ value, mode });
+  if (synced.value !== value || synced.mode !== mode) {
+    setSynced({ value, mode });
     if (value && mode === "manual") {
       const parts = value.split(" ");
       if (parts.length === 5) {
@@ -121,7 +125,7 @@ export function CronBuilder({ value, onChange, error }: CronBuilderProps) {
         setCustomHour(parts[1] === "*" ? "2" : parts[1].replace("*/", ""));
       }
     }
-  }, [value, mode]);
+  }
 
   const handlePresetClick = (preset: string) => {
     onChange(preset);
