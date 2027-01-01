@@ -2,8 +2,8 @@
 # Velero Dashboard - Makefile
 # =============================================================================
 
-REGISTRY := docker.io
-DOCKER_USER := klinux
+REGISTRY ?= ghcr.io
+DOCKER_USER ?= klinux
 BACKEND_IMAGE := $(REGISTRY)/$(DOCKER_USER)/velero-dashboard-backend
 FRONTEND_IMAGE := $(REGISTRY)/$(DOCKER_USER)/velero-dashboard-frontend
 

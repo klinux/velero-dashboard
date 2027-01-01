@@ -2,6 +2,23 @@
 
 ## Helm Chart
 
+The chart is published on every release in two places:
+
+```bash
+# OCI registry (GitHub Container Registry), no "helm repo add" needed
+helm install velero-dashboard oci://ghcr.io/klinux/charts/velero-dashboard \
+  --namespace velero
+
+# Classic Helm repository (GitHub Pages)
+helm repo add velero-dashboard https://klinux.github.io/velero-dashboard
+helm repo update
+helm install velero-dashboard velero-dashboard/velero-dashboard --namespace velero
+```
+
+Add `--version X.Y.Z` to pin a release. The chart pins the images to its `appVersion`.
+
+### From a checkout
+
 ```bash
 # Lint
 make helm-lint
@@ -25,12 +42,12 @@ helm install velero-dashboard helm/velero-dashboard \
 # values.yaml overrides
 backend:
   image:
-    repository: klinux/velero-dashboard-backend
+    repository: ghcr.io/klinux/velero-dashboard-backend
     tag: ""  # defaults to the chart appVersion; avoid "latest"
 
 frontend:
   image:
-    repository: klinux/velero-dashboard-frontend
+    repository: ghcr.io/klinux/velero-dashboard-frontend
     tag: ""  # defaults to the chart appVersion
 
 velero:
@@ -73,7 +90,18 @@ rules:
 
 For tighter security, set `rbac.namespaced: true` in `values.yaml` to use a namespace-scoped `Role` instead of `ClusterRole`.
 
-## Docker Images
+## Container Images
+
+Images are published to the GitHub Container Registry for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker pull ghcr.io/klinux/velero-dashboard-backend:X.Y.Z
+docker pull ghcr.io/klinux/velero-dashboard-frontend:X.Y.Z
+```
+
+Tags: `X.Y.Z`, `X.Y`, `X`, `main`, `sha-<commit>` and `latest` (the main branch). Images up to 1.2.3 were also published on Docker Hub as `klinux/velero-dashboard-*`; newer releases are only on GHCR.
+
+Building locally (pushes to `ghcr.io/klinux` by default; override with `REGISTRY=` and `DOCKER_USER=`):
 
 ```bash
 # Build

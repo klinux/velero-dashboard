@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velero Dashboard: a web UI for Velero backups</title>
+  <meta name="description" content="Open-source web dashboard for Velero: backups, restores and schedules across multiple Kubernetes clusters, with OIDC, RBAC and webhook alerts.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <meta property="og:title" content="Velero Dashboard">
+  <meta property="og:description" content="Manage Velero backups, restores and schedules across Kubernetes clusters from one web UI.">
+  <meta property="og:image" content="https://klinux.github.io/velero-dashboard/images/dashboard.png">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-soft: #f4f6fb;
+      --text: #1b1f2a;
+      --muted: #5a6275;
+      --border: #e2e6ef;
+      --accent: #4c6ef5;
+      --accent-2: #22b8cf;
+      --code-bg: #10131a;
+      --code-text: #e6e9f2;
+      --radius: 12px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1218;
+        --bg-soft: #161a22;
+        --text: #e8ebf2;
+        --muted: #9aa3b5;
+        --border: #262c38;
+        --accent: #748ffc;
+        --code-bg: #0a0c11;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 17px;
+      line-height: 1.6;
+      color: var(--text);
+      background: var(--bg);
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    header.nav {
+      position: sticky; top: 0; z-index: 10;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    header.nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+    .brand img { width: 30px; height: 30px; }
+    nav a { margin-left: 22px; color: var(--muted); font-size: 15px; }
+    nav a:hover { color: var(--text); text-decoration: none; }
+
+    .hero { padding-top: 80px; padding-bottom: 48px; text-align: center; }
+    .hero h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
+    .hero h1 span {
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .hero p.lead { font-size: 20px; color: var(--muted); max-width: 680px; margin: 0 auto 32px; }
+    .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-block; padding: 12px 22px; border-radius: 10px; font-weight: 600; font-size: 16px;
+      border: 1px solid var(--border); color: var(--text); background: var(--bg-soft);
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn:hover { text-decoration: none; filter: brightness(1.05); }
+
+    .shot { margin: 56px auto 0; max-width: 1040px; }
+    .shot img {
+      width: 100%; height: auto; display: block; border-radius: var(--radius);
+      border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(20, 30, 60, 0.18);
+    }
+
+    section { padding: 72px 0; }
+    section.soft { background: var(--bg-soft); }
+    h2 { font-size: 32px; margin: 0 0 12px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 40px; max-width: 680px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    section.soft .card { background: var(--bg); }
+    .card h3 { margin: 0 0 6px; font-size: 18px; }
+    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+    .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .gallery figure { margin: 0; }
+    .gallery img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); display: block; }
+    .gallery figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+
+    .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .install h3 { margin: 0 0 10px; font-size: 17px; }
+    pre {
+      margin: 0; padding: 18px; border-radius: 10px; overflow-x: auto;
+      background: var(--code-bg); color: var(--code-text); font-size: 14px; line-height: 1.55;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .note { color: var(--muted); font-size: 15px; margin-top: 24px; }
+
+    footer { border-top: 1px solid var(--border); padding: 32px 0; color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+
+    @media (max-width: 640px) {
+      nav a:not(.gh) { display: none; }
+      .hero { padding-top: 56px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="#"><img src="favicon.svg" alt="">Velero Dashboard</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/klinux/velero-dashboard/tree/main/docs">Docs</a>
+        <a class="gh" href="https://github.com/klinux/velero-dashboard">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero wrap">
+      <h1>A web UI for <span>Velero</span> backups</h1>
+      <p class="lead">Manage backups, restores and schedules across all your Kubernetes clusters from one dashboard. It talks to the Velero CRDs directly, with no CLI wrapping.</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Install with Helm</a>
+        <a class="btn" href="https://github.com/klinux/velero-dashboard">View on GitHub</a>
+      </div>
+      <div class="shot">
+        <img src="images/dashboard.png" alt="Velero Dashboard overview with backup statistics and recent activity" width="1920" height="903">
+      </div>
+    </div>
+
+    <section id="features" class="soft">
+      <div class="wrap">
+        <h2>Everything Velero does, without the CLI</h2>
+        <p class="sub">Built with Go and Next.js. Runs in the cluster next to Velero and updates in real time.</p>
+        <div class="grid">
+          <div class="card"><h3>Multi-cluster</h3><p>Connect any number of clusters with a kubeconfig or a service account token (GKE, EKS, AKS).</p></div>
+          <div class="card"><h3>Cross-cluster restore</h3><p>Detects Backup Storage Locations shared between clusters and restores a backup from one cluster into another.</p></div>
+          <div class="card"><h3>Backups and schedules</h3><p>Create, compare and delete backups, read their logs, and manage cron schedules with pause and resume.</p></div>
+          <div class="card"><h3>Guided restores</h3><p>Pre-restore checklist, PV/PVC warnings, namespace mapping and a post-restore validation guide.</p></div>
+          <div class="card"><h3>Auth and roles</h3><p>Basic auth or OIDC (Google, Okta, Keycloak, Azure AD), with viewer, operator and admin roles enforced by the API.</p></div>
+          <div class="card"><h3>Alerts and metrics</h3><p>Slack, Teams, Discord and generic webhooks for failed backups and restores, plus a Prometheus endpoint.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Screenshots</h2>
+        <p class="sub">Real-time progress, backup logs in the browser, and search across everything with Cmd+K.</p>
+        <div class="gallery">
+          <figure><img src="images/list_backup.png" alt="Backup list" loading="lazy"><figcaption>Backups</figcaption></figure>
+          <figure><img src="images/compare_backups.png" alt="Comparing two backups" loading="lazy"><figcaption>Backup comparison</figcaption></figure>
+          <figure><img src="images/list_scheduler.png" alt="Schedule list" loading="lazy"><figcaption>Schedules</figcaption></figure>
+          <figure><img src="images/clusters.png" alt="Cluster management" loading="lazy"><figcaption>Clusters</figcaption></figure>
+          <figure><img src="images/backup_log.png" alt="Backup log viewer" loading="lazy"><figcaption>Backup logs</figcaption></figure>
+          <figure><img src="images/notifications.png" alt="Webhook notifications settings" loading="lazy"><figcaption>Webhook notifications</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="soft">
+      <div class="wrap">
+        <h2>Install</h2>
+        <p class="sub">Install it into the namespace where Velero runs. Images are multi-arch (amd64 and arm64).</p>
+        <div class="install">
+          <div>
+            <h3>Helm (OCI)</h3>
+<pre><code>helm install velero-dashboard \
+  oci://ghcr.io/klinux/charts/velero-dashboard \
+  --namespace velero</code></pre>
+          </div>
+          <div>
+            <h3>Helm repository</h3>
+<pre><code>helm repo add velero-dashboard \
+  https://klinux.github.io/velero-dashboard
+helm install velero-dashboard \
+  velero-dashboard/velero-dashboard \
+  --namespace velero</code></pre>
+          </div>
+        </div>
+        <p class="note">The default auth mode is <code>none</code>, so every visitor is an admin. Set up <a href="https://github.com/klinux/velero-dashboard/blob/main/docs/authentication.md">Basic auth or OIDC</a> before you expose the dashboard. To expose it, the chart supports Ingress or Gateway API; see the <a href="https://github.com/klinux/velero-dashboard/blob/main/docs/deployment.md">deployment guide</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Velero Dashboard is MIT licensed. An independent project, not affiliated with the Velero project.</span>
+      <span><a href="https://github.com/klinux/velero-dashboard/releases">Releases</a> · <a href="https://github.com/klinux/velero-dashboard/tree/main/docs">Docs</a> · <a href="index.yaml">Helm index</a></span>
+    </div>
+  </footer>
+</body>
+</html>
