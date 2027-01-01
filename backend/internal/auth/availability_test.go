@@ -132,7 +132,7 @@ func loginStatus(t *testing.T, env *testEnv, user string) (int, string) {
 	t.Helper()
 	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"`+user+`","password":"pw"}`))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := env.app.Test(req)
+	resp, err := env.app.Test(req, testTimeoutMs)
 	if err != nil {
 		t.Fatal(err)
 	}
