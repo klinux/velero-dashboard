@@ -1,0 +1,42 @@
+# API Reference
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/healthz` | Public | Health check |
+| GET | `/api/auth/config` | Public | Auth mode configuration |
+| POST | `/api/auth/login` | Public | Basic auth login |
+| GET | `/api/auth/oidc/login` | Public | OIDC login redirect |
+| GET | `/api/auth/oidc/callback` | Public | OIDC callback |
+| GET | `/api/auth/me` | Viewer+ | Current user info |
+| GET | `/api/auth/ws-ticket` | Viewer+ | Short-lived (30s) ticket for opening `/ws` |
+| GET | `/api/clusters` | Viewer+ | List all clusters |
+| GET | `/api/clusters/:id` | Viewer+ | Get cluster details |
+| POST | `/api/clusters` | Admin | Add a new cluster |
+| PATCH | `/api/clusters/:id` | Admin | Update cluster configuration |
+| DELETE | `/api/clusters/:id` | Admin | Remove a cluster |
+| GET | `/api/dashboard/stats` | Viewer+ | Aggregated statistics |
+| GET | `/api/backups?cluster=<id>` | Viewer+ | List backups (optional cluster filter) |
+| GET | `/api/backups/:name?cluster=<id>` | Viewer+ | Get backup details |
+| POST | `/api/backups?cluster=<id>` | Operator+ | Create a backup |
+| DELETE | `/api/backups/:name?cluster=<id>` | Operator+ | Delete a backup |
+| GET | `/api/restores?cluster=<id>` | Viewer+ | List restores |
+| GET | `/api/restores/:name?cluster=<id>` | Viewer+ | Get restore details |
+| POST | `/api/restores?cluster=<id>` | Operator+ | Create a restore |
+| POST | `/api/restores/cross-cluster` | Operator+ | Create cross-cluster restore |
+| GET | `/api/backups/shared` | Viewer+ | List backups available across clusters via shared BSLs |
+| GET | `/api/schedules?cluster=<id>` | Viewer+ | List schedules |
+| GET | `/api/schedules/:name?cluster=<id>` | Viewer+ | Get schedule details |
+| POST | `/api/schedules?cluster=<id>` | Operator+ | Create a schedule |
+| PATCH | `/api/schedules/:name?cluster=<id>` | Operator+ | Toggle pause/resume |
+| DELETE | `/api/schedules/:name?cluster=<id>` | Operator+ | Delete a schedule |
+| GET | `/api/settings/backup-locations?cluster=<id>` | Viewer+ | List BSLs |
+| GET | `/api/settings/snapshot-locations?cluster=<id>` | Viewer+ | List VSLs |
+| GET | `/api/settings/server-info` | Viewer+ | Dashboard version and config |
+| GET | `/api/notifications/webhooks` | Admin | List webhook configurations |
+| POST | `/api/notifications/webhooks` | Admin | Create a webhook |
+| PATCH | `/api/notifications/webhooks/:id` | Admin | Update a webhook |
+| DELETE | `/api/notifications/webhooks/:id` | Admin | Delete a webhook |
+| POST | `/api/notifications/webhooks/:id/test` | Admin | Send test notification |
+| WS | `/ws?ticket=<ticket>` | Ticket | Real-time events (tagged with cluster ID). The ticket comes from `/api/auth/ws-ticket`; the session token is not accepted in the URL, so it never ends up in proxy or access logs |
+
+**Note:** All Velero resource endpoints accept an optional `?cluster=<id>` query parameter. If omitted, the default cluster is used (for backward compatibility).

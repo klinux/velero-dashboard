@@ -1,0 +1,188 @@
+# Deployment
+
+## Helm Chart
+
+```bash
+# Lint
+make helm-lint
+
+# Preview templates
+make helm-template
+
+# Install (dry-run first)
+make helm-install
+
+# Install for real
+helm install velero-dashboard helm/velero-dashboard \
+  --namespace velero \
+  --set ingress.enabled=true \
+  --set ingress.host=velero.example.com
+```
+
+## Helm Values
+
+```yaml
+# values.yaml overrides
+backend:
+  image:
+    repository: klinux/velero-dashboard-backend
+    tag: ""  # defaults to the chart appVersion; avoid "latest"
+
+frontend:
+  image:
+    repository: klinux/velero-dashboard-frontend
+    tag: ""  # defaults to the chart appVersion
+
+velero:
+  namespace: velero
+
+ingress:
+  enabled: true
+  className: nginx
+  host: velero.example.com
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  tls:
+    - secretName: velero-dashboard-tls
+      hosts:
+        - velero.example.com
+```
+
+## RBAC
+
+The Helm chart creates a dedicated `ServiceAccount` + `ClusterRole` with permissions for Velero CRDs and cluster storage:
+
+```yaml
+rules:
+  # Velero CRDs
+  - apiGroups: ["velero.io"]
+    resources: [backups, restores, schedules, ...]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Core resources (read-only)
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "namespaces", "persistentvolumes", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  # Multi-cluster storage (ConfigMap + Secrets)
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+```
+
+For tighter security, set `rbac.namespaced: true` in `values.yaml` to use a namespace-scoped `Role` instead of `ClusterRole`.
+
+## Docker Images
+
+```bash
+# Build
+make build                    # Both images
+make build-backend            # Backend only
+make build-frontend           # Frontend only
+
+# Build with version tag
+make build VERSION=1.0.0
+
+# Push to registry
+make push VERSION=1.0.0
+
+# Build + push
+make all VERSION=1.0.0
+```
+
+## Installing Velero via Helm
+
+Velero provides an [official Helm chart](https://github.com/vmware-tanzu/helm-charts/tree/main/charts/velero) maintained by VMware Tanzu. This is the recommended approach for production and GitOps workflows (ArgoCD, Flux):
+
+```bash
+# Add the Velero Helm repository
+helm repo add vmware-tanzu https://vmware-tanzu.github.io/helm-charts
+helm repo update
+
+# Install Velero (example with AWS/S3)
+helm install velero vmware-tanzu/velero \
+  --namespace velero --create-namespace \
+  --set-file credentials.secretContents.cloud=/path/to/credentials \
+  --set configuration.backupStorageLocation[0].provider=aws \
+  --set configuration.backupStorageLocation[0].bucket=my-bucket \
+  --set configuration.backupStorageLocation[0].config.region=us-east-1 \
+  --set initContainers[0].name=velero-plugin-for-aws \
+  --set initContainers[0].image=velero/velero-plugin-for-aws:v1.10.0 \
+  --set initContainers[0].volumeMounts[0].mountPath=/target \
+  --set initContainers[0].volumeMounts[0].name=plugins
+```
+
+**ArgoCD ApplicationSet** — Deploy Velero + Dashboard to all clusters:
+
+```yaml
+# Velero itself (official chart)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: velero
+spec:
+  source:
+    repoURL: https://vmware-tanzu.github.io/helm-charts
+    chart: velero
+    targetRevision: "11.3.2"
+    helm:
+      values: |
+        configuration:
+          backupStorageLocation:
+            - provider: aws
+              bucket: my-bucket
+              config:
+                region: us-east-1
+  destination:
+    namespace: velero
+
+---
+# Velero Dashboard
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: velero-dashboard
+spec:
+  source:
+    repoURL: https://your-registry/charts
+    chart: velero-dashboard
+    targetRevision: "1.0.0"
+  destination:
+    namespace: velero
+```
+
+## Local Testing with Kind + Velero
+
+If you don't have a cluster with Velero, you can set one up locally:
+
+```bash
+# Create local cluster
+kind create cluster --name velero-test
+
+# Install MinIO (S3-compatible storage)
+kubectl apply -f https://raw.githubusercontent.com/vmware-tanzu/velero/main/examples/minio/00-minio-deployment.yaml
+
+# Create credentials file
+cat > /tmp/minio-credentials <<EOF
+[default]
+aws_access_key_id = minio
+aws_secret_access_key = minio123
+EOF
+
+# Install Velero
+velero install \
+  --provider aws \
+  --bucket velero \
+  --secret-file /tmp/minio-credentials \
+  --plugins velero/velero-plugin-for-aws:v1.10.0 \
+  --backup-location-config region=minio,s3ForcePathStyle=true,s3Url=http://minio.velero.svc:9000 \
+  --use-volume-snapshots=false
+
+# Verify
+kubectl get pods -n velero
+kubectl get bsl -n velero
+
+# Now start the dashboard
+./dev.sh all
+```
