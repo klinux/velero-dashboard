@@ -67,9 +67,6 @@ webhooks.db-*
 .encryption_key
 backend.log
 
-# Docker
-.dockerignore
-
 # Temporary files
 tmp/
 temp/
