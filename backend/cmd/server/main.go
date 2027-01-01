@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/adaptor/v2"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
@@ -136,6 +137,11 @@ func main() {
 	}
 
 	app.Use(recover.New())
+	// Security headers on API responses (nosniff, no framing, no referrer, ...).
+	app.Use(helmet.New(helmet.Config{
+		XFrameOptions:         "DENY",
+		ContentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'",
+	}))
 	app.Use(logger.New())
 	app.Use(middleware.NewCORS(cfg.Server.AllowedOrigins))
 	app.Use(middleware.NewMetrics())
