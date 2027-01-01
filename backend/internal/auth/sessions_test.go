@@ -68,8 +68,11 @@ func (e *testEnv) login(t *testing.T, user string) loginResult {
 	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"`+user+`","password":"pw"}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.app.Test(req, testTimeoutMs)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("login: %v %v", err, resp.StatusCode)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("login = %d, want 200", resp.StatusCode)
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	var body struct {
@@ -279,7 +282,10 @@ func TestAdminCanRevokeAUsersSessions(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: admin.cookie.Value})
 	req.Header.Set(CSRFHeader, admin.csrfToken)
-	resp, _ := e.app.Test(req, testTimeoutMs)
+	resp, err := e.app.Test(req, testTimeoutMs)
+	if err != nil {
+		t.Fatalf("admin revoke: %v", err)
+	}
 	if resp.StatusCode != 204 {
 		t.Fatalf("admin revoke = %d, want 204", resp.StatusCode)
 	}
@@ -375,7 +381,10 @@ func TestSecureCookieModes(t *testing.T) {
 			_, err := s.Start(c, UserInfo{Username: "a", Role: RoleViewer})
 			return err
 		})
-		resp, _ := app.Test(httptest.NewRequest("GET", "/", nil), testTimeoutMs)
+		resp, err := app.Test(httptest.NewRequest("GET", "/", nil), testTimeoutMs)
+		if err != nil {
+			t.Fatalf("mode=%s frontend=%s: %v", tc.mode, tc.frontend, err)
+		}
 		var secure bool
 		for _, c := range resp.Cookies() {
 			if c.Name == SessionCookie {
