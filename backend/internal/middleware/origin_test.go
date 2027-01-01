@@ -65,7 +65,8 @@ func TestRejectCrossSite(t *testing.T) {
 		{"no Origin, non-browser client", "POST", false, nil, 200},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(tc.method, "http://example.com/x", nil)
+		req := httptest.NewRequest(tc.method, "/x", nil)
+		req.Host = "example.com"
 		for k, v := range tc.headers {
 			req.Header.Set(k, v)
 		}
