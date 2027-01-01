@@ -23,6 +23,7 @@ import { EditBSLModal } from "@/components/edit-bsl-modal";
 import { EditVSLModal } from "@/components/edit-vsl-modal";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { WebhookConfigModal } from "@/components/webhook-config-modal";
+import { SessionRevocation } from "@/components/session-revocation";
 import {
   useBackupLocations,
   useSnapshotLocations,
@@ -441,6 +442,9 @@ export default function SettingsPage() {
           </Table.Tbody>
         </Table>
       </Paper>
+
+      {/* Sign-out of other users' sessions (admin only) */}
+      {isAdmin && <SessionRevocation />}
 
       {/* Modals */}
       <CreateBSLModal
