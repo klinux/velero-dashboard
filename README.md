@@ -1,12 +1,30 @@
-# Velero Dashboard
-
 <div align="center">
-  <img src="frontend/public/favicon.svg" alt="Velero Dashboard Logo" width="120" height="120">
+  <img src="frontend/public/favicon.svg" alt="Velero Dashboard logo" width="110" height="110">
+
+  <h1>Velero Dashboard</h1>
+
+  <p>A web UI for managing <a href="https://velero.io/">Velero</a> backups, restores and schedules across Kubernetes clusters.</p>
+
+  <p>
+    <a href="https://github.com/klinux/velero-dashboard/releases/latest"><img src="https://img.shields.io/github/v/release/klinux/velero-dashboard?sort=semver&label=release" alt="Latest release"></a>
+    <a href="https://github.com/klinux/velero-dashboard/actions/workflows/docker-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/klinux/velero-dashboard/docker-build.yml?branch=main&label=build" alt="Build status"></a>
+    <a href="https://github.com/klinux/velero-dashboard/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/klinux/velero-dashboard/test.yml?branch=main&label=tests" alt="Test status"></a>
+    <a href="https://github.com/klinux/velero-dashboard/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/klinux/velero-dashboard/release.yml?label=release%20pipeline" alt="Release pipeline status"></a>
+  </p>
+  <p>
+    <a href="https://github.com/klinux/velero-dashboard/pkgs/container/charts%2Fvelero-dashboard"><img src="https://img.shields.io/badge/helm-oci%3A%2F%2Fghcr.io-0f1689?logo=helm" alt="Helm chart on GHCR"></a>
+    <a href="https://github.com/klinux/velero-dashboard/pkgs/container/velero-dashboard-backend"><img src="https://img.shields.io/badge/images-ghcr.io-2088ff?logo=github" alt="Container images on GHCR"></a>
+    <img src="https://img.shields.io/github/go-mod/go-version/klinux/velero-dashboard?filename=backend%2Fgo.mod&logo=go" alt="Go version">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/klinux/velero-dashboard" alt="License"></a>
+  </p>
+
+  <p>
+    <a href="https://klinux.github.io/velero-dashboard/"><b>Website</b></a> ·
+    <a href="#quick-start"><b>Quick start</b></a> ·
+    <a href="docs/"><b>Documentation</b></a> ·
+    <a href="https://github.com/klinux/velero-dashboard/releases"><b>Releases</b></a>
+  </p>
 </div>
-
-<br>
-
-A modern web dashboard for managing [Velero](https://velero.io/) backups in Kubernetes clusters.
 
 ## Screenshots
 
@@ -80,14 +98,13 @@ Built with **Go** + **Next.js** + **Mantine**, interacting directly with Velero 
 Install with Helm into the namespace where Velero runs:
 
 ```bash
-helm repo add velero-dashboard https://klinux.github.io/velero-dashboard
-helm repo update
-
-helm install velero-dashboard velero-dashboard/velero-dashboard \
+helm install velero-dashboard oci://ghcr.io/klinux/charts/velero-dashboard \
   --namespace velero \
   --set ingress.enabled=true \
   --set ingress.host=velero.example.com
 ```
+
+The chart is also available from the classic Helm repository at `https://klinux.github.io/velero-dashboard`, and the images are on `ghcr.io/klinux/velero-dashboard-{backend,frontend}` (see [Deployment](docs/deployment.md)).
 
 By default there is no authentication (`AUTH_MODE=none`) and every visitor is an admin. Set up [Basic auth or OIDC](docs/authentication.md) before exposing the dashboard.
 
