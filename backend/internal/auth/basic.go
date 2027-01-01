@@ -39,6 +39,7 @@ func (p *BasicProvider) Mode() string {
 
 func (p *BasicProvider) SetupRoutes(router fiber.Router) {
 	router.Post("/auth/login", p.login)
+	router.Post("/auth/token", p.apiToken)
 }
 
 func (p *BasicProvider) Middleware() fiber.Handler {
@@ -56,39 +57,70 @@ func (p *BasicProvider) login(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
 	}
 
-	if req.Username == "" || req.Password == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "username and password are required"})
+	user, status, msg := p.checkCredentials(req.Username, req.Password)
+	if user == nil {
+		return c.Status(status).JSON(fiber.Map{"error": msg})
 	}
 
-	user, ok := p.users[req.Username]
-	if !ok {
-		// Run a bcrypt comparison anyway so response time doesn't reveal
-		// whether the username exists.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
-		p.logger.Debug("Login attempt for unknown user", zap.String("username", req.Username))
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid credentials"})
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		p.logger.Debug("Failed password check", zap.String("username", req.Username))
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid credentials"})
-	}
-
-	csrfToken, token, err := p.sessions.Start(c, UserInfo{Username: user.Username, Role: user.Role})
+	csrfToken, err := p.sessions.Start(c, UserInfo{Username: user.Username, Role: user.Role, Subject: user.Username})
 	if err != nil {
 		p.logger.Error("Failed to start session", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}
 
 	c.Set(fiber.HeaderCacheControl, "no-store")
+	// The session token is only in the HttpOnly cookie, never in the body.
 	return c.JSON(fiber.Map{
 		"username":  user.Username,
 		"role":      user.Role,
 		"csrfToken": csrfToken,
-		// Deprecated: for API clients that send "Authorization: Bearer".
-		// The browser uses the HttpOnly session cookie set above.
-		"token": token,
 	})
+}
+
+// apiToken issues a Bearer token for scripts and API clients. It sets no
+// cookie, so it is separate from the browser login.
+func (p *BasicProvider) apiToken(c *fiber.Ctx) error {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+	user, status, msg := p.checkCredentials(req.Username, req.Password)
+	if user == nil {
+		return c.Status(status).JSON(fiber.Map{"error": msg})
+	}
+	token, expires, err := p.sessions.IssueAPIToken(UserInfo{Username: user.Username, Role: user.Role, Subject: user.Username})
+	if err != nil {
+		p.logger.Error("Failed to issue API token", zap.Error(err))
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to issue token"})
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return c.JSON(fiber.Map{"token": token, "expiresAt": expires})
+}
+
+// checkCredentials returns the user, or nil with the HTTP status and message
+// to reply with.
+func (p *BasicProvider) checkCredentials(username, password string) (*localUser, int, string) {
+	if username == "" || password == "" {
+		return nil, fiber.StatusBadRequest, "username and password are required"
+	}
+
+	user, ok := p.users[username]
+	if !ok {
+		// Run a bcrypt comparison anyway so response time doesn't reveal
+		// whether the username exists.
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		p.logger.Debug("Login attempt for unknown user", zap.String("username", username))
+		return nil, fiber.StatusUnauthorized, "invalid credentials"
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		p.logger.Debug("Failed password check", zap.String("username", username))
+		return nil, fiber.StatusUnauthorized, "invalid credentials"
+	}
+	return &user, 0, ""
 }
 
 // ParseUsers parses "user1:bcrypt_hash:role,user2:bcrypt_hash:role" into a map.

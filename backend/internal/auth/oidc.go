@@ -184,7 +184,10 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 
 	role := p.resolveRole(claims)
 
-	if _, _, err := p.sessions.Start(c, UserInfo{Username: name, Email: email, Role: role}); err != nil {
+	// iss+sub is the only stable, unique identity in OIDC; name and email can
+	// change or be shared, so revocation uses the subject.
+	subject := idToken.Issuer + "#" + idToken.Subject
+	if _, err := p.sessions.Start(c, UserInfo{Username: name, Email: email, Role: role, Subject: subject}); err != nil {
 		p.logger.Error("Failed to start session", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}

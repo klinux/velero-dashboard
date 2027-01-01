@@ -141,7 +141,8 @@ func main() {
 	// Behind an ingress/proxy every request comes from the proxy IP. Only trust
 	// X-Forwarded-For from explicitly configured proxies, so clients can't spoof
 	// their IP to dodge the rate limiter.
-	if trusted := splitTrim(cfg.Server.TrustedProxies); len(trusted) > 0 {
+	trusted := splitTrim(cfg.Server.TrustedProxies)
+	if len(trusted) > 0 {
 		fiberCfg.ProxyHeader = fiber.HeaderXForwardedFor
 		fiberCfg.EnableTrustedProxyCheck = true
 		fiberCfg.TrustedProxies = trusted
@@ -163,7 +164,9 @@ func main() {
 	app.Use(middleware.NewCORS(cfg.Server.AllowedOrigins))
 	allowedOrigins := splitTrim(cfg.Server.AllowedOrigins)
 	// Refuse state-changing requests from other sites (CSRF), in every auth mode.
-	app.Use("/api", middleware.RejectCrossSite(allowedOrigins))
+	// X-Forwarded-Host counts as same-origin only from SERVER_TRUSTED_PROXIES.
+	trustForwarded := len(trusted) > 0
+	app.Use("/api", middleware.RejectCrossSite(allowedOrigins, trustForwarded))
 	app.Use(middleware.NewMetrics())
 
 	// Rate limiter: 100 requests per minute per IP
@@ -195,6 +198,7 @@ func main() {
 		},
 	})
 	app.Post("/api/auth/login", loginLimiter)
+	app.Post("/api/auth/token", loginLimiter)
 	app.Get("/api/auth/oidc/callback", loginLimiter)
 
 	// ── Public routes (no auth) ─────────────────────────────────
@@ -323,7 +327,7 @@ func main() {
 			return fiber.ErrUpgradeRequired
 		}
 		// Browsers don't apply CORS to WebSockets: reject cross-site pages.
-		if !middleware.OriginAllowed(c.Get(fiber.HeaderOrigin), middleware.RequestHosts(c), allowedOrigins) {
+		if !middleware.OriginAllowed(c.Get(fiber.HeaderOrigin), middleware.RequestOrigins(c, trustForwarded), allowedOrigins) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "origin not allowed"})
 		}
 		// Browsers can't set headers on WebSocket requests, so the credential

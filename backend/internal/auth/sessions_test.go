@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func newTestEnv(t *testing.T) *testEnv {
 type loginResult struct {
 	cookie    *http.Cookie
 	csrfToken string
-	token     string
+	body      string
 }
 
 func (e *testEnv) login(t *testing.T, user string) loginResult {
@@ -61,18 +62,34 @@ func (e *testEnv) login(t *testing.T, user string) loginResult {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("login: %v %v", err, resp.StatusCode)
 	}
+	raw, _ := io.ReadAll(resp.Body)
 	var body struct {
 		CSRFToken string `json:"csrfToken"`
-		Token     string `json:"token"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&body)
+	_ = json.Unmarshal(raw, &body)
 	for _, c := range resp.Cookies() {
 		if c.Name == SessionCookie {
-			return loginResult{cookie: c, csrfToken: body.CSRFToken, token: body.Token}
+			return loginResult{cookie: c, csrfToken: body.CSRFToken, body: string(raw)}
 		}
 	}
 	t.Fatal("no session cookie set")
 	return loginResult{}
+}
+
+// apiToken gets a Bearer token from the script endpoint.
+func (e *testEnv) apiToken(t *testing.T, user, password string) (int, string, []*http.Cookie) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/auth/token", strings.NewReader(`{"username":"`+user+`","password":"`+password+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	return resp.StatusCode, body.Token, resp.Cookies()
 }
 
 func (e *testEnv) do(t *testing.T, method, path string, cookie *http.Cookie, headers map[string]string) (int, string) {
@@ -137,12 +154,58 @@ func TestCookieSessionRequiresCSRFTokenOnWrites(t *testing.T) {
 	}
 }
 
-func TestBearerClientsDoNotNeedCSRFToken(t *testing.T) {
+func TestBrowserLoginNeverReturnsTheToken(t *testing.T) {
 	e := newTestEnv(t)
 	l := e.login(t, "alice")
-	code, _ := e.do(t, "POST", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + l.token})
-	if code != 200 {
+	if strings.Contains(l.body, l.cookie.Value) || strings.Contains(l.body, `"token"`) {
+		t.Fatalf("login body exposes the session token: %s", l.body)
+	}
+}
+
+func TestWrongPasswordIsRejected(t *testing.T) {
+	e := newTestEnv(t)
+	for _, path := range []string{"/api/auth/login", "/api/auth/token"} {
+		req := httptest.NewRequest("POST", path, strings.NewReader(`{"username":"alice","password":"wrong"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := e.app.Test(req)
+		if resp.StatusCode != 401 {
+			t.Errorf("%s with wrong password = %d, want 401", path, resp.StatusCode)
+		}
+		for _, c := range resp.Cookies() {
+			if c.Name == SessionCookie && c.Value != "" {
+				t.Errorf("%s with wrong password set a session cookie", path)
+			}
+		}
+	}
+	if code, _, _ := e.apiToken(t, "nobody", "pw"); code != 401 {
+		t.Errorf("unknown user token = %d, want 401", code)
+	}
+}
+
+func TestAPITokenEndpointIsSeparateFromBrowserLogin(t *testing.T) {
+	e := newTestEnv(t)
+	code, token, cookies := e.apiToken(t, "alice", "pw")
+	if code != 200 || token == "" {
+		t.Fatalf("token endpoint = %d %q", code, token)
+	}
+	for _, c := range cookies {
+		if c.Name == SessionCookie {
+			t.Fatal("token endpoint must not set the session cookie")
+		}
+	}
+	// Bearer clients need no CSRF token.
+	if code, _ := e.do(t, "POST", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + token}); code != 200 {
 		t.Fatalf("Bearer POST = %d, want 200", code)
+	}
+}
+
+func TestCookieWinsOverBearerAndKeepsCSRF(t *testing.T) {
+	e := newTestEnv(t)
+	l := e.login(t, "alice")
+	_, token, _ := e.apiToken(t, "alice", "pw")
+	code, _ := e.do(t, "POST", "/api/thing", l.cookie, map[string]string{"Authorization": "Bearer " + token})
+	if code != 403 {
+		t.Fatalf("cookie + Bearer without CSRF = %d, want 403 (cookie policy applies)", code)
 	}
 }
 
@@ -181,7 +244,7 @@ func TestLogoutRevokesTheSession(t *testing.T) {
 	if code, _ := e.do(t, "GET", "/api/thing", l.cookie, nil); code != 401 {
 		t.Fatalf("after logout, cookie = %d, want 401", code)
 	}
-	if code, _ := e.do(t, "GET", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + l.token}); code != 401 {
+	if code, _ := e.do(t, "GET", "/api/thing", nil, map[string]string{"Authorization": "Bearer " + l.cookie.Value}); code != 401 {
 		t.Fatalf("after logout, bearer = %d, want 401", code)
 	}
 	if code, _ := e.do(t, "GET", "/api/thing", keep.cookie, nil); code != 200 {
@@ -297,7 +360,7 @@ func TestSecureCookieModes(t *testing.T) {
 		s := NewSessions(NewJWTManager("k", time.Hour), nil, tc.mode, tc.frontend, zap.NewNop())
 		app := fiber.New()
 		app.Get("/", func(c *fiber.Ctx) error {
-			_, _, err := s.Start(c, UserInfo{Username: "a", Role: RoleViewer})
+			_, err := s.Start(c, UserInfo{Username: "a", Role: RoleViewer})
 			return err
 		})
 		resp, _ := app.Test(httptest.NewRequest("GET", "/", nil))
@@ -310,5 +373,116 @@ func TestSecureCookieModes(t *testing.T) {
 		if secure != tc.want {
 			t.Errorf("mode=%s frontend=%s: Secure=%v, want %v", tc.mode, tc.frontend, secure, tc.want)
 		}
+	}
+}
+
+func TestRevokeBySubjectTargetsOnlyThatIdentity(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := NewRevocations(ctx, session.NewMemoryStore(), zap.NewNop())
+
+	// Two different OIDC users who share a display name.
+	a := claimsAt("a", "John Smith", time.Now().Add(-time.Minute))
+	a.Subject = "https://idp.example#111"
+	b := claimsAt("b", "John Smith", time.Now().Add(-time.Minute))
+	b.Subject = "https://idp.example#222"
+
+	if err := r.RevokeSubject(ctx, a.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if !r.IsRevoked(a) {
+		t.Error("revoked subject should be revoked")
+	}
+	if r.IsRevoked(b) {
+		t.Error("another person with the same display name must not be revoked by subject")
+	}
+}
+
+// --- Concurrency and persistence (from the PR #64 review) ---
+
+// gatedStore lets a test pause a Load after it has read the state.
+type gatedStore struct {
+	*session.MemoryStore
+	captured chan struct{}
+	resume   chan struct{}
+}
+
+func (s *gatedStore) Load(ctx context.Context) (session.State, error) {
+	st, err := s.MemoryStore.Load(ctx)
+	close(s.captured)
+	<-s.resume
+	return st, err
+}
+
+func TestStaleRefreshCannotUndoARevocation(t *testing.T) {
+	s := &gatedStore{session.NewMemoryStore(), make(chan struct{}), make(chan struct{})}
+	r := &Revocations{store: s, logger: zap.NewNop()}
+	ctx := t.Context()
+	done := make(chan struct{})
+	go func() { defer close(done); r.refresh(ctx) }() // reads the empty list...
+	<-s.captured
+	err := r.RevokeSession(ctx, "sid", time.Now().Add(time.Hour)) // ...then a logout lands
+	close(s.resume)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.IsRevoked(claimsAt("sid", "alice", time.Now())) {
+		t.Fatal("a refresh that read the list before the logout undid the revocation")
+	}
+}
+
+type flakyStore struct {
+	*session.MemoryStore
+	fail bool
+}
+
+func (s *flakyStore) Update(ctx context.Context, mutate func(*session.State)) error {
+	if s.fail {
+		return errors.New("simulated write failure")
+	}
+	return s.MemoryStore.Update(ctx, mutate)
+}
+
+func TestFailedRevocationWriteIsKeptAndRetried(t *testing.T) {
+	store := &flakyStore{MemoryStore: session.NewMemoryStore(), fail: true}
+	r := &Revocations{store: store, logger: zap.NewNop()}
+	ctx := t.Context()
+	c := claimsAt("sid", "alice", time.Now())
+
+	if err := r.RevokeSession(ctx, c.ID, time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("expected the simulated write error")
+	}
+	if !r.IsRevoked(c) {
+		t.Fatal("revocation must be enforced locally when the write fails")
+	}
+
+	r.refresh(ctx) // store still failing: reads an empty list
+	if !r.IsRevoked(c) {
+		t.Fatal("the local revocation was lost on the next refresh")
+	}
+
+	store.fail = false
+	r.refresh(ctx) // retries the pending write
+	st, _ := store.Load(ctx)
+	if _, ok := st.Sessions["sid"]; !ok {
+		t.Fatal("pending revocation was not written once the store recovered")
+	}
+	r.mu.RLock()
+	empty := r.pending.Empty()
+	r.mu.RUnlock()
+	if !empty {
+		t.Error("pending list should be cleared after a successful retry")
+	}
+}
+
+func TestRevocationBoundary(t *testing.T) {
+	cut := time.Unix(1800000000, 0)
+	r := &Revocations{state: session.State{All: cut}}
+	if !r.IsRevoked(claimsAt("old", "alice", cut.Add(-time.Second))) {
+		t.Error("session before the cutoff should be revoked")
+	}
+	if r.IsRevoked(claimsAt("new", "alice", cut)) {
+		t.Error("session issued at the cutoff should be valid")
 	}
 }

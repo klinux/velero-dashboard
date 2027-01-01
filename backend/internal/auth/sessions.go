@@ -59,13 +59,13 @@ func (s *Sessions) secure(c *fiber.Ctx) bool {
 	return c.Protocol() == "https" || strings.HasPrefix(s.frontendURL, "https://")
 }
 
-// Start creates a session for user, sets the session cookie, and returns the
-// session's CSRF token and the raw token (the latter only for API clients
-// that authenticate with a Bearer header).
-func (s *Sessions) Start(c *fiber.Ctx, user UserInfo) (csrfToken, token string, err error) {
+// Start creates a browser session for user, sets the HttpOnly session
+// cookie, and returns the session's CSRF token. The token itself is never
+// returned to the page.
+func (s *Sessions) Start(c *fiber.Ctx, user UserInfo) (csrfToken string, err error) {
 	token, claims, err := s.jwt.GenerateSession(user)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	c.Cookie(&fiber.Cookie{
 		Name:     SessionCookie,
@@ -78,7 +78,21 @@ func (s *Sessions) Start(c *fiber.Ctx, user UserInfo) (csrfToken, token string, 
 		// never on cross-site POST/fetch. The CSRF token covers the rest.
 		SameSite: fiber.CookieSameSiteLaxMode,
 	})
-	return s.jwt.CSRFToken(claims.ID), token, nil
+	s.logger.Info("Session started", zap.String("username", user.Username),
+		zap.String("subject", user.subject()), zap.String("email", user.Email))
+	return s.jwt.CSRFToken(claims.ID), nil
+}
+
+// IssueAPIToken creates a session for a script or API client and returns its
+// token for the Authorization: Bearer header. No cookie is set. It can be
+// revoked like any other session.
+func (s *Sessions) IssueAPIToken(user UserInfo) (token string, expires time.Time, err error) {
+	token, claims, err := s.jwt.GenerateSession(user)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	s.logger.Info("API token issued", zap.String("username", user.Username), zap.String("subject", user.subject()))
+	return token, claims.ExpiresAt.Time, nil
 }
 
 // ClearCookie removes the session cookie from the browser.
@@ -151,6 +165,7 @@ func (s *Sessions) Middleware() fiber.Handler {
 			Username: claims.Username,
 			Email:    claims.Email,
 			Role:     claims.Role,
+			Subject:  claims.Subject,
 		})
 		c.Locals(claimsContextKey, claims)
 		if fromCookie {
@@ -167,7 +182,7 @@ func (s *Sessions) Me(c *fiber.Ctx) error {
 	if user == nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 	}
-	resp := fiber.Map{"username": user.Username, "email": user.Email, "role": user.Role}
+	resp := fiber.Map{"username": user.Username, "email": user.Email, "role": user.Role, "subject": user.Subject}
 	if claims := GetClaims(c); claims != nil && c.Locals(sourceContextKey) == "cookie" {
 		resp["csrfToken"] = s.jwt.CSRFToken(claims.ID)
 	}
@@ -183,18 +198,22 @@ func (s *Sessions) Logout(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 	if err := s.revocations.RevokeSession(c.UserContext(), claims.ID, claims.ExpiresAt.Time); err != nil {
+		// Enforced on this replica and retried in the background, but not yet
+		// confirmed everywhere: tell the client instead of reporting success.
 		s.logger.Error("Failed to persist session revocation", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "signed out on this device, but the session could not be revoked everywhere",
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "signed out here, but the sign-out could not be saved yet; it will be retried",
 		})
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-// RevokeSessions (admin) signs out every session of one user, or of all
-// users with {"all": true}.
+// RevokeSessions (admin) signs out every session of one user, by stable
+// subject ({"subject": ...}, preferred) or by username, or of all users with
+// {"all": true}.
 func (s *Sessions) RevokeSessions(c *fiber.Ctx) error {
 	var req struct {
+		Subject  string `json:"subject"`
 		Username string `json:"username"`
 		All      bool   `json:"all"`
 	}
@@ -209,10 +228,12 @@ func (s *Sessions) RevokeSessions(c *fiber.Ctx) error {
 	switch {
 	case req.All:
 		err = s.revocations.RevokeAll(c.UserContext())
+	case strings.TrimSpace(req.Subject) != "":
+		err = s.revocations.RevokeSubject(c.UserContext(), strings.TrimSpace(req.Subject))
 	case strings.TrimSpace(req.Username) != "":
 		err = s.revocations.RevokeUser(c.UserContext(), strings.TrimSpace(req.Username))
 	default:
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "username or all is required"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "subject, username or all is required"})
 	}
 	actor := ""
 	if u := GetUser(c); u != nil {
@@ -222,7 +243,8 @@ func (s *Sessions) RevokeSessions(c *fiber.Ctx) error {
 		s.logger.Error("Failed to persist session revocation", zap.Error(err))
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to revoke sessions"})
 	}
-	s.logger.Info("Sessions revoked", zap.String("by", actor), zap.String("username", req.Username), zap.Bool("all", req.All))
+	s.logger.Info("Sessions revoked", zap.String("by", actor), zap.String("subject", req.Subject),
+		zap.String("username", req.Username), zap.Bool("all", req.All))
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
