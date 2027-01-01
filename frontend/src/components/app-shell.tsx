@@ -22,6 +22,7 @@ import { ClusterSelector } from "./cluster-selector";
 import { useWebSocket } from "@/hooks/use-ws";
 import { useClusterAutoSelect } from "@/hooks/use-cluster-auto-select";
 import { useAuthStore } from "@/lib/auth";
+import { logoutSession } from "@/lib/api";
 import { useRouter, usePathname } from "next/navigation";
 import { useClusterStore } from "@/lib/cluster";
 import { useEffect } from "react";
@@ -65,7 +66,9 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   // Auto-select a cluster if none is selected or if selected was deleted
   useClusterAutoSelect();
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Revoke the session server-side; sign out locally even if that fails.
+    await logoutSession().catch(() => undefined);
     logout();
     router.push("/login");
   };

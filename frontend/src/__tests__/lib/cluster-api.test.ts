@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   listClusters,
   getCluster,
   createCluster,
   deleteCluster,
 } from "@/lib/api";
+import { useAuthStore } from "@/lib/auth";
 
 // Mock fetch and localStorage
 const mockFetch = vi.fn();
@@ -142,25 +143,38 @@ describe("Cluster API", () => {
   });
 
   describe("authentication", () => {
-    it("includes Bearer token when available", async () => {
-      localStorageMock.getItem.mockReturnValue("my-jwt-token");
+    afterEach(() => useAuthStore.getState().logout());
 
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [],
-      });
+    it("sends the session cookie and never an Authorization header", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] });
 
       await listClusters();
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        "/api/clusters",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: "Bearer my-jwt-token",
-          }),
-        })
-      );
+      const [, init] = mockFetch.mock.calls[0];
+      expect(init.credentials).toBe("include");
+      expect(init.headers).not.toHaveProperty("Authorization");
+    });
+
+    it("adds the CSRF token to writes but not to reads", async () => {
+      useAuthStore.getState().setAuth("alice", "admin", "csrf-123");
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ message: "ok" }) });
+
+      await listClusters();
+      await deleteCluster("cluster-1");
+
+      expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty("X-CSRF-Token");
+      expect(mockFetch.mock.calls[1][1].headers).toMatchObject({ "X-CSRF-Token": "csrf-123" });
+    });
+
+    it("clears the signed-in user on 401", async () => {
+      useAuthStore.getState().setAuth("alice", "admin", "csrf-123");
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+
+      await expect(listClusters()).rejects.toThrow("Session expired");
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().csrfToken).toBeNull();
     });
   });
 

@@ -46,7 +46,7 @@ export default function LoginPage() {
     setError("");
     try {
       const res = await loginBasic(username, password);
-      setAuth(res.token, res.username, res.role as Role);
+      setAuth(res.username, res.role as Role, res.csrfToken);
       router.push("/");
     } catch (err: unknown) {
       const message =

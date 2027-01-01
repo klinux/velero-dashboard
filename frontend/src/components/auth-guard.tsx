@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Center, Loader } from "@mantine/core";
-import { useAuthStore, type AuthMode } from "@/lib/auth";
-import { getAuthConfig } from "@/lib/api";
+import { useAuthStore, type AuthMode, type Role } from "@/lib/auth";
+import { getAuthConfig, getMe } from "@/lib/api";
 
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
 
@@ -19,16 +19,26 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     initialize();
 
     getAuthConfig()
-      .then((config) => {
+      .then(async (config) => {
         const mode = config.mode as AuthMode;
         setAuthMode(mode);
         if (mode === "none") {
-          setAuth("none", "anonymous", "admin");
+          setAuth("anonymous", "admin");
+          return;
+        }
+        // The session is an HttpOnly cookie: ask the backend who we are.
+        // On the login and callback pages a missing session is expected.
+        if (PUBLIC_PATHS.includes(pathname)) return;
+        try {
+          const me = await getMe();
+          setAuth(me.username, me.role as Role, me.csrfToken);
+        } catch {
+          // not signed in: the redirect below sends the user to /login
         }
       })
       .catch(() => {
         setAuthMode("none");
-        setAuth("none", "anonymous", "admin");
+        setAuth("anonymous", "admin");
       })
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps

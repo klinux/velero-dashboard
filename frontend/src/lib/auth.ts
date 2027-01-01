@@ -3,53 +3,49 @@ import { create } from "zustand";
 export type Role = "viewer" | "operator" | "admin";
 export type AuthMode = "none" | "basic" | "oidc";
 
+// The session itself lives in an HttpOnly cookie that scripts can't read.
+// This store only holds who is signed in and the session's CSRF token, in
+// memory; after a reload both are fetched again from /api/auth/me.
 interface AuthState {
-  token: string | null;
   username: string | null;
   role: Role | null;
+  csrfToken: string | null;
   authMode: AuthMode | null;
   isAuthenticated: boolean;
 
-  setAuth: (token: string, username: string, role: Role) => void;
+  setAuth: (username: string, role: Role, csrfToken?: string | null) => void;
   setAuthMode: (mode: AuthMode) => void;
   logout: () => void;
   initialize: () => void;
 }
 
+// Keys used by versions that kept the session token in localStorage.
+const LEGACY_KEYS = ["velero_token", "velero_username", "velero_role"];
+
 export const useAuthStore = create<AuthState>((set) => ({
-  token: null,
   username: null,
   role: null,
+  csrfToken: null,
   authMode: null,
   isAuthenticated: false,
 
-  setAuth: (token, username, role) => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("velero_token", token);
-      localStorage.setItem("velero_username", username);
-      localStorage.setItem("velero_role", role);
-    }
-    set({ token, username, role, isAuthenticated: true });
-  },
+  setAuth: (username, role, csrfToken = null) =>
+    set({ username, role, csrfToken, isAuthenticated: true }),
 
   setAuthMode: (mode) => set({ authMode: mode }),
 
-  logout: () => {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("velero_token");
-      localStorage.removeItem("velero_username");
-      localStorage.removeItem("velero_role");
-    }
-    set({ token: null, username: null, role: null, isAuthenticated: false });
-  },
+  logout: () =>
+    set({ username: null, role: null, csrfToken: null, isAuthenticated: false }),
 
   initialize: () => {
     if (typeof window === "undefined") return;
-    const token = localStorage.getItem("velero_token");
-    const username = localStorage.getItem("velero_username");
-    const role = localStorage.getItem("velero_role") as Role | null;
-    if (token && username && role) {
-      set({ token, username, role, isAuthenticated: true });
+    // Drop tokens left behind by older versions.
+    for (const key of LEGACY_KEYS) {
+      try {
+        window.localStorage?.removeItem(key);
+      } catch {
+        // storage unavailable (private mode, tests): nothing to clean
+      }
     }
   },
 }));
