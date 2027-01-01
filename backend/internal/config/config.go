@@ -42,6 +42,7 @@ type AuthConfig struct {
 	Mode               string
 	JWTSecret          string
 	JWTExpiration      time.Duration
+	CookieSecure       string // "auto", "true" or "false"
 	Users              string // basic mode: "user:hash:role,..."
 	OIDCIssuer         string
 	OIDCClientID       string
@@ -73,6 +74,7 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("AUTH_MODE", "none")
 	viper.SetDefault("JWT_SECRET", "")
 	viper.SetDefault("JWT_EXPIRATION", "24h")
+	viper.SetDefault("AUTH_COOKIE_SECURE", "auto")
 	viper.SetDefault("AUTH_USERS", "")
 	viper.SetDefault("OIDC_ISSUER", "")
 	viper.SetDefault("OIDC_CLIENT_ID", "")
@@ -114,6 +116,7 @@ func LoadConfig() (*Config, error) {
 			Mode:               viper.GetString("AUTH_MODE"),
 			JWTSecret:          viper.GetString("JWT_SECRET"),
 			JWTExpiration:      expiration,
+			CookieSecure:       viper.GetString("AUTH_COOKIE_SECURE"),
 			Users:              viper.GetString("AUTH_USERS"),
 			OIDCIssuer:         viper.GetString("OIDC_ISSUER"),
 			OIDCClientID:       viper.GetString("OIDC_CLIENT_ID"),

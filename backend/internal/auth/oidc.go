@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"net/url"
 	"strings"
 	"time"
 
@@ -34,12 +33,12 @@ type OIDCProvider struct {
 	oauth2Config oauth2.Config
 	verifier     *oidc.IDTokenVerifier
 	cfg          OIDCConfig
-	jwtMgr       *JWTManager
+	sessions     *Sessions
 	logger       *zap.Logger
 }
 
 // NewOIDCProvider creates a new OIDC auth provider.
-func NewOIDCProvider(cfg OIDCConfig, jwtMgr *JWTManager, logger *zap.Logger) (*OIDCProvider, error) {
+func NewOIDCProvider(cfg OIDCConfig, sessions *Sessions, logger *zap.Logger) (*OIDCProvider, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -68,7 +67,7 @@ func NewOIDCProvider(cfg OIDCConfig, jwtMgr *JWTManager, logger *zap.Logger) (*O
 		oauth2Config: oauth2Config,
 		verifier:     verifier,
 		cfg:          cfg,
-		jwtMgr:       jwtMgr,
+		sessions:     sessions,
 		logger:       logger,
 	}, nil
 }
@@ -80,12 +79,13 @@ func (p *OIDCProvider) Mode() string {
 func (p *OIDCProvider) SetupRoutes(router fiber.Router) {
 	router.Get("/auth/oidc/login", p.login)
 	router.Get("/auth/oidc/callback", p.callback)
-	router.Get("/auth/me", RequireAuth(p.jwtMgr, p.logger), p.me)
 }
 
 func (p *OIDCProvider) Middleware() fiber.Handler {
-	return RequireAuth(p.jwtMgr, p.logger)
+	return p.sessions.Middleware()
 }
+
+func (p *OIDCProvider) Sessions() *Sessions { return p.sessions }
 
 const oidcFlowCookie = "oidc_flow"
 
@@ -184,25 +184,14 @@ func (p *OIDCProvider) callback(c *fiber.Ctx) error {
 
 	role := p.resolveRole(claims)
 
-	token, err := p.jwtMgr.Generate(UserInfo{Username: name, Email: email, Role: role})
-	if err != nil {
-		p.logger.Error("Failed to generate JWT", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate token"})
+	if _, _, err := p.sessions.Start(c, UserInfo{Username: name, Email: email, Role: role}); err != nil {
+		p.logger.Error("Failed to start session", zap.Error(err))
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}
 
-	// Hand the token to the frontend in the URL fragment: fragments are never
-	// sent to servers, so the token stays out of proxy/ingress access logs and
-	// Referer headers. The callback page removes it from browser history.
-	frontendCallback := strings.TrimRight(p.cfg.FrontendURL, "/") + "/auth/callback#token=" + url.QueryEscape(token)
-	return c.Redirect(frontendCallback, fiber.StatusSeeOther)
-}
-
-func (p *OIDCProvider) me(c *fiber.Ctx) error {
-	user := GetUser(c)
-	if user == nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
-	}
-	return c.JSON(user)
+	// The session is in an HttpOnly cookie; nothing sensitive goes in the URL.
+	// The callback page loads the user (and CSRF token) from /api/auth/me.
+	return c.Redirect(strings.TrimRight(p.cfg.FrontendURL, "/")+"/auth/callback", fiber.StatusSeeOther)
 }
 
 func (p *OIDCProvider) resolveRole(claims map[string]interface{}) string {

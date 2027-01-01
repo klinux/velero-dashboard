@@ -19,18 +19,18 @@ type localUser struct {
 
 // BasicProvider handles username/password authentication via env-configured users.
 type BasicProvider struct {
-	users  map[string]localUser
-	jwtMgr *JWTManager
-	logger *zap.Logger
+	users    map[string]localUser
+	sessions *Sessions
+	logger   *zap.Logger
 }
 
 // NewBasicProvider creates a basic auth provider. usersEnv format: "user1:bcrypt_hash:role,user2:bcrypt_hash:role"
-func NewBasicProvider(usersEnv string, jwtMgr *JWTManager, logger *zap.Logger) (*BasicProvider, error) {
+func NewBasicProvider(usersEnv string, sessions *Sessions, logger *zap.Logger) (*BasicProvider, error) {
 	users := ParseUsers(usersEnv)
 	if len(users) == 0 {
 		logger.Warn("AUTH_MODE=basic but no valid users configured in AUTH_USERS")
 	}
-	return &BasicProvider{users: users, jwtMgr: jwtMgr, logger: logger}, nil
+	return &BasicProvider{users: users, sessions: sessions, logger: logger}, nil
 }
 
 func (p *BasicProvider) Mode() string {
@@ -39,12 +39,13 @@ func (p *BasicProvider) Mode() string {
 
 func (p *BasicProvider) SetupRoutes(router fiber.Router) {
 	router.Post("/auth/login", p.login)
-	router.Get("/auth/me", RequireAuth(p.jwtMgr, p.logger), p.me)
 }
 
 func (p *BasicProvider) Middleware() fiber.Handler {
-	return RequireAuth(p.jwtMgr, p.logger)
+	return p.sessions.Middleware()
 }
+
+func (p *BasicProvider) Sessions() *Sessions { return p.sessions }
 
 func (p *BasicProvider) login(c *fiber.Ctx) error {
 	var req struct {
@@ -73,25 +74,21 @@ func (p *BasicProvider) login(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid credentials"})
 	}
 
-	token, err := p.jwtMgr.Generate(UserInfo{Username: user.Username, Role: user.Role})
+	csrfToken, token, err := p.sessions.Start(c, UserInfo{Username: user.Username, Role: user.Role})
 	if err != nil {
-		p.logger.Error("Failed to generate JWT", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate token"})
+		p.logger.Error("Failed to start session", zap.Error(err))
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to start session"})
 	}
 
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.JSON(fiber.Map{
-		"token":    token,
-		"username": user.Username,
-		"role":     user.Role,
+		"username":  user.Username,
+		"role":      user.Role,
+		"csrfToken": csrfToken,
+		// Deprecated: for API clients that send "Authorization: Bearer".
+		// The browser uses the HttpOnly session cookie set above.
+		"token": token,
 	})
-}
-
-func (p *BasicProvider) me(c *fiber.Ctx) error {
-	user := GetUser(c)
-	if user == nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
-	}
-	return c.JSON(user)
 }
 
 // ParseUsers parses "user1:bcrypt_hash:role,user2:bcrypt_hash:role" into a map.

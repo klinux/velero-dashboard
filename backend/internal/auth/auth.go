@@ -20,6 +20,8 @@ type AuthProvider interface {
 	Mode() string
 	SetupRoutes(router fiber.Router)
 	Middleware() fiber.Handler
+	// Sessions returns the session manager, or nil when auth is disabled.
+	Sessions() *Sessions
 }
 
 // RoleHierarchy returns true if userRole >= requiredRole.

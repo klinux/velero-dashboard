@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"time"
 
@@ -14,6 +17,9 @@ type Claims struct {
 	Username string `json:"username"`
 	Email    string `json:"email,omitempty"`
 	Role     string `json:"role"`
+	// SessionID is set on WebSocket tickets: the ID (jti) of the session the
+	// ticket was issued for, so a revoked session can't open new sockets.
+	SessionID string `json:"sid,omitempty"`
 }
 
 // JWTManager handles JWT token generation and validation.
@@ -37,11 +43,19 @@ func NewJWTManager(secret string, expiration time.Duration) *JWTManager {
 	}
 }
 
-// Generate creates a signed JWT for the given user.
+// Generate creates a signed session JWT for the given user.
 func (m *JWTManager) Generate(user UserInfo) (string, error) {
+	token, _, err := m.GenerateSession(user)
+	return token, err
+}
+
+// GenerateSession creates a signed session JWT with a random session ID
+// (jti), which is what logout and revocation refer to.
+func (m *JWTManager) GenerateSession(user UserInfo) (string, *Claims, error) {
 	now := time.Now()
-	claims := Claims{
+	claims := &Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        randomID(),
 			ExpiresAt: jwt.NewNumericDate(now.Add(m.expiration)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			Subject:   user.Username,
@@ -50,8 +64,39 @@ func (m *JWTManager) Generate(user UserInfo) (string, error) {
 		Email:    user.Email,
 		Role:     user.Role,
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(m.secret)
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
+	if err != nil {
+		return "", nil, err
+	}
+	return token, claims, nil
+}
+
+// Expiration is the lifetime of session tokens.
+func (m *JWTManager) Expiration() time.Duration { return m.expiration }
+
+// CSRFToken derives the anti-CSRF token for a session. It is bound to the
+// session ID, so it can't be reused for another session, and it needs no
+// server-side storage.
+func (m *JWTManager) CSRFToken(sessionID string) string {
+	mac := hmac.New(sha256.New, m.secret)
+	mac.Write([]byte("csrf:" + sessionID))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// ValidCSRFToken reports whether token is the CSRF token of the session.
+func (m *JWTManager) ValidCSRFToken(sessionID, token string) bool {
+	if sessionID == "" || token == "" {
+		return false
+	}
+	return hmac.Equal([]byte(token), []byte(m.CSRFToken(sessionID)))
+}
+
+func randomID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic("failed to generate session id: " + err.Error())
+	}
+	return hex.EncodeToString(b)
 }
 
 // WSTicketAudience marks short-lived tickets that may only open a WebSocket.
@@ -64,7 +109,7 @@ const WSTicketTTL = 30 * time.Second
 // /ws endpoint. Browsers can't send headers on WebSocket requests, so the
 // credential has to go in the URL, where it ends up in proxy access logs;
 // a ticket leaked that way expires in seconds and can't call the API.
-func (m *JWTManager) GenerateWSTicket(user UserInfo) (string, error) {
+func (m *JWTManager) GenerateWSTicket(user UserInfo, sessionID string) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -73,9 +118,10 @@ func (m *JWTManager) GenerateWSTicket(user UserInfo) (string, error) {
 			Subject:   user.Username,
 			Audience:  jwt.ClaimStrings{WSTicketAudience},
 		},
-		Username: user.Username,
-		Email:    user.Email,
-		Role:     user.Role,
+		Username:  user.Username,
+		Email:     user.Email,
+		Role:      user.Role,
+		SessionID: sessionID,
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }

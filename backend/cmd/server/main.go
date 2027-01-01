@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/klinux/velero-dashboard/internal/handler"
 	"github.com/klinux/velero-dashboard/internal/middleware"
 	"github.com/klinux/velero-dashboard/internal/notification"
+	"github.com/klinux/velero-dashboard/internal/session"
 	"github.com/klinux/velero-dashboard/internal/ws"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
@@ -112,7 +112,23 @@ func main() {
 
 	// Initialize auth provider
 	jwtMgr := auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.Auth.JWTExpiration)
-	authProvider, err := initAuthProvider(cfg.Auth, jwtMgr, zapLogger)
+	var sessions *auth.Sessions
+	if cfg.Auth.Mode == "basic" || cfg.Auth.Mode == "oidc" {
+		// Revocation list for logout / "sign out everywhere", kept in the same
+		// storage as clusters and webhooks so all replicas share it.
+		sessionStore, err := session.NewStore(session.StoreConfig{
+			StorageType: cfg.Cluster.StorageType,
+			DBPath:      cfg.Cluster.DBPath,
+			Namespace:   cfg.Cluster.Namespace,
+		}, zapLogger)
+		if err != nil {
+			zapLogger.Fatal("Failed to create session store", zap.Error(err))
+		}
+		defer func() { _ = sessionStore.Close() }()
+		revocations := auth.NewRevocations(ctx, sessionStore, zapLogger)
+		sessions = auth.NewSessions(jwtMgr, revocations, cfg.Auth.CookieSecure, cfg.Auth.FrontendURL, zapLogger)
+	}
+	authProvider, err := initAuthProvider(cfg.Auth, sessions, zapLogger)
 	if err != nil {
 		zapLogger.Fatal("Failed to initialize auth provider", zap.Error(err))
 	}
@@ -145,6 +161,9 @@ func main() {
 	}))
 	app.Use(logger.New())
 	app.Use(middleware.NewCORS(cfg.Server.AllowedOrigins))
+	allowedOrigins := splitTrim(cfg.Server.AllowedOrigins)
+	// Refuse state-changing requests from other sites (CSRF), in every auth mode.
+	app.Use("/api", middleware.RejectCrossSite(allowedOrigins))
 	app.Use(middleware.NewMetrics())
 
 	// Rate limiter: 100 requests per minute per IP
@@ -201,13 +220,31 @@ func main() {
 
 	// Viewer-level routes (any authenticated user)
 
+	// Current user, plus the CSRF token for cookie sessions.
+	api.Get("/auth/me", func(c *fiber.Ctx) error {
+		if sessions != nil {
+			return sessions.Me(c)
+		}
+		return c.JSON(auth.GetUser(c))
+	})
+	api.Post("/auth/logout", func(c *fiber.Ctx) error {
+		if sessions != nil {
+			return sessions.Logout(c)
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+
 	// Short-lived ticket for opening the WebSocket (see JWTManager.GenerateWSTicket).
 	api.Get("/auth/ws-ticket", func(c *fiber.Ctx) error {
 		user := auth.GetUser(c)
 		if user == nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 		}
-		ticket, err := jwtMgr.GenerateWSTicket(*user)
+		sessionID := ""
+		if claims := auth.GetClaims(c); claims != nil {
+			sessionID = claims.ID
+		}
+		ticket, err := jwtMgr.GenerateWSTicket(*user, sessionID)
 		if err != nil {
 			zapLogger.Error("Failed to generate WebSocket ticket", zap.Error(err))
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate ticket"})
@@ -249,6 +286,14 @@ func main() {
 	// Admin-level routes (admin only)
 	admin := api.Group("", auth.RequireRole(auth.RoleAdmin))
 
+	// Sign out every session of a user, or everyone ({"all": true}).
+	admin.Post("/auth/sessions/revoke", func(c *fiber.Ctx) error {
+		if sessions == nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "sessions are not used in this auth mode"})
+		}
+		return sessions.RevokeSessions(c)
+	})
+
 	// Cluster management (admin only)
 	admin.Get("/clusters", handlers.Cluster.List)
 	admin.Get("/clusters/:id", handlers.Cluster.Get)
@@ -273,21 +318,30 @@ func main() {
 
 	// ── WebSocket ───────────────────────────────────────────────
 
-	allowedOrigins := splitTrim(cfg.Server.AllowedOrigins)
 	app.Use("/ws", func(c *fiber.Ctx) error {
 		if !websocket.IsWebSocketUpgrade(c) {
 			return fiber.ErrUpgradeRequired
 		}
 		// Browsers don't apply CORS to WebSockets: reject cross-site pages.
-		if !wsOriginAllowed(c.Get(fiber.HeaderOrigin), string(c.Request().Host()), allowedOrigins) {
+		if !middleware.OriginAllowed(c.Get(fiber.HeaderOrigin), middleware.RequestHosts(c), allowedOrigins) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "origin not allowed"})
 		}
 		// Browsers can't set headers on WebSocket requests, so the credential
 		// goes in the URL. Only short-lived tickets from /api/auth/ws-ticket are
 		// accepted here, never the session token, so access logs don't end up
 		// holding reusable credentials.
-		if authProvider.Mode() != "none" {
-			if _, err := jwtMgr.ValidateWSTicket(c.Query("ticket")); err != nil {
+		if sessions != nil {
+			ticket, err := jwtMgr.ValidateWSTicket(c.Query("ticket"))
+			if err != nil {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
+			}
+			// The ticket is revoked with the session it was issued for. Its
+			// iat is at most 30s after the session's, which is what user-wide
+			// and global revocation compare against.
+			owner := &auth.Claims{Username: ticket.Username}
+			owner.ID = ticket.SessionID
+			owner.IssuedAt = ticket.IssuedAt
+			if ticket.SessionID == "" || sessions.SessionRevoked(owner) {
 				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid or expired ticket"})
 			}
 		}
@@ -319,13 +373,13 @@ func main() {
 	}
 }
 
-func initAuthProvider(cfg config.AuthConfig, jwtMgr *auth.JWTManager, logger *zap.Logger) (auth.AuthProvider, error) {
+func initAuthProvider(cfg config.AuthConfig, sessions *auth.Sessions, logger *zap.Logger) (auth.AuthProvider, error) {
 	switch cfg.Mode {
 	case "basic":
 		if cfg.JWTSecret == "" {
 			logger.Warn("JWT_SECRET not set for basic auth — using auto-generated secret (sessions won't survive restarts)")
 		}
-		return auth.NewBasicProvider(cfg.Users, jwtMgr, logger)
+		return auth.NewBasicProvider(cfg.Users, sessions, logger)
 
 	case "oidc":
 		if cfg.JWTSecret == "" {
@@ -341,32 +395,11 @@ func initAuthProvider(cfg config.AuthConfig, jwtMgr *auth.JWTManager, logger *za
 			OperatorGroups: splitTrim(cfg.OIDCOperatorGroups),
 			DefaultRole:    cfg.OIDCDefaultRole,
 			FrontendURL:    cfg.FrontendURL,
-		}, jwtMgr, logger)
+		}, sessions, logger)
 
 	default:
 		return auth.NewNoneProvider(), nil
 	}
-}
-
-// wsOriginAllowed accepts requests without an Origin (non-browser clients),
-// same-origin requests, and origins listed in SERVER_ALLOWED_ORIGINS.
-func wsOriginAllowed(origin, host string, allowed []string) bool {
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	if strings.EqualFold(u.Host, host) {
-		return true
-	}
-	for _, a := range allowed {
-		if a == "*" || strings.EqualFold(strings.TrimRight(a, "/"), origin) {
-			return true
-		}
-	}
-	return false
 }
 
 func splitTrim(s string) []string {

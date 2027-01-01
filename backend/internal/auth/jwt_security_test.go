@@ -38,7 +38,7 @@ func TestWSTicketIsSeparateFromSessionToken(t *testing.T) {
 	m := NewJWTManager("secret", time.Hour)
 	user := UserInfo{Username: "alice", Role: RoleViewer}
 
-	ticket, err := m.GenerateWSTicket(user)
+	ticket, err := m.GenerateWSTicket(user, "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestWSTicketIsSeparateFromSessionToken(t *testing.T) {
 
 func TestWSTicketExpiresQuickly(t *testing.T) {
 	m := NewJWTManager("secret", time.Hour)
-	ticket, _ := m.GenerateWSTicket(UserInfo{Username: "alice", Role: RoleViewer})
+	ticket, _ := m.GenerateWSTicket(UserInfo{Username: "alice", Role: RoleViewer}, "session-1")
 	c, err := m.ValidateWSTicket(ticket)
 	if err != nil {
 		t.Fatal(err)
