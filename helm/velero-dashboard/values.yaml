@@ -66,6 +66,27 @@ ingress:
   host: velero.example.com
   tls: []
 
+# Gateway API (HTTPRoute), as an alternative to Ingress. Requires the Gateway
+# API CRDs and a Gateway managed by your platform (Envoy Gateway, Istio,
+# Cilium, NGINX Gateway Fabric, GKE, ...). TLS is terminated on the Gateway.
+httpRoute:
+  enabled: false
+  apiVersion: gateway.networking.k8s.io/v1
+  annotations: {}
+  # Gateway(s) to attach to. If the Gateway is in another namespace, its
+  # listener must allow routes from the release namespace (allowedRoutes).
+  parentRefs: []
+  #  - name: shared-gateway
+  #    namespace: gateway-system
+  #    sectionName: https
+  hostnames:
+    - velero.example.com
+  # Optional timeouts for the /api and /ws rule. Backend log downloads and
+  # long-lived WebSockets may need more than the implementation default, e.g.:
+  # timeouts:
+  #   request: 0s
+  timeouts: {}
+
 env:
   SERVER_ALLOWED_ORIGINS: "http://localhost:3000"
   FRONTEND_URL: ""

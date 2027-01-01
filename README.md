@@ -104,7 +104,7 @@ helm install velero-dashboard oci://ghcr.io/klinux/charts/velero-dashboard \
   --set ingress.host=velero.example.com
 ```
 
-The chart is also available from the classic Helm repository at `https://klinux.github.io/velero-dashboard`, and the images are on `ghcr.io/klinux/velero-dashboard-{backend,frontend}` (see [Deployment](docs/deployment.md)).
+To use the Gateway API instead of Ingress, set `httpRoute.enabled=true` and `httpRoute.parentRefs` (see [Exposing the dashboard](docs/deployment.md#exposing-the-dashboard)). The chart is also available from the classic Helm repository at `https://klinux.github.io/velero-dashboard`, and the images are on `ghcr.io/klinux/velero-dashboard-{backend,frontend}` (see [Deployment](docs/deployment.md)).
 
 By default there is no authentication (`AUTH_MODE=none`) and every visitor is an admin. Set up [Basic auth or OIDC](docs/authentication.md) before exposing the dashboard.
 

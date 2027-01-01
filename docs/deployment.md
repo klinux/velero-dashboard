@@ -65,6 +65,48 @@ ingress:
         - velero.example.com
 ```
 
+## Exposing the Dashboard
+
+The dashboard needs `/api` and `/ws` routed to the backend and everything else to the frontend. The chart can create either an Ingress or a Gateway API `HTTPRoute`.
+
+### Ingress
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: velero.example.com
+  tls:
+    - hosts: [velero.example.com]
+      secretName: velero-dashboard-tls
+```
+
+### Gateway API (HTTPRoute)
+
+Requires the Gateway API CRDs (`gateway.networking.k8s.io/v1`) and an existing Gateway, for example from Envoy Gateway, Istio, Cilium, NGINX Gateway Fabric or GKE. TLS is terminated on the Gateway listener.
+
+```yaml
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: shared-gateway
+      namespace: gateway-system
+      sectionName: https      # optional: a specific listener
+  hostnames:
+    - velero.example.com
+  # Optional, for the /api and /ws rule (long-lived WebSockets, log downloads)
+  timeouts:
+    request: 0s
+```
+
+If the Gateway is in another namespace, its listener must allow routes from the release namespace (`allowedRoutes.namespaces`). Check that the route was accepted with:
+
+```bash
+kubectl get httproute -n velero velero-dashboard -o jsonpath='{.status.parents[*].conditions}'
+```
+
+Whichever you use, set `env.SERVER_TRUSTED_PROXIES` to the proxy's addresses, so that rate limiting sees the real client IP. The UI and API share one host, so requests are same-origin and `SERVER_ALLOWED_ORIGINS` does not need to change.
+
 ## RBAC
 
 The Helm chart creates a dedicated `ServiceAccount` + `ClusterRole` with permissions for Velero CRDs and cluster storage:
