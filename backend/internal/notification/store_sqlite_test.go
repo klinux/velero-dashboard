@@ -14,7 +14,7 @@ const testKey = "0123456789abcdef0123456789abcdef"
 
 func rawURL(t *testing.T, path, id string) string {
 	t.Helper()
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}

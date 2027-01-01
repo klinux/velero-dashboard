@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite" // pure Go: the release image is built with CGO_ENABLED=0
 	"go.uber.org/zap"
 )
 
@@ -30,7 +30,7 @@ func NewSQLiteStore(dbPath string, encryptionKey string, logger *zap.Logger) (*S
 		dbPath = "./clusters.db"
 	}
 
-	db, err := sql.Open("sqlite3", dbPath)
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
