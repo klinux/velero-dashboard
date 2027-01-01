@@ -70,7 +70,12 @@ spec:
             - name: JWT_EXPIRATION
               value: {{ .Values.auth.jwtExpiration | quote }}
             - name: AUTH_COOKIE_SECURE
+              {{- /* "false" from --set is a boolean: default would turn it into "auto" */}}
+              {{- if kindIs "bool" .Values.auth.cookieSecure }}
+              value: {{ .Values.auth.cookieSecure | toString | quote }}
+              {{- else }}
               value: {{ .Values.auth.cookieSecure | default "auto" | quote }}
+              {{- end }}
             {{- if .Values.auth.oidc.issuer }}
             - name: OIDC_ISSUER
               value: {{ .Values.auth.oidc.issuer | quote }}
