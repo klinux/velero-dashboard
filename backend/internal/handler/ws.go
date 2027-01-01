@@ -15,8 +15,13 @@ func NewWSHandler(hub *ws.Hub, logger *zap.Logger) *WSHandler {
 	return &WSHandler{hub: hub, logger: logger}
 }
 
+// SessionCheckLocal is the Fiber local under which the /ws middleware stores
+// the ws.SessionCheck for the connection's session.
+const SessionCheckLocal = "ws_session_check"
+
 func (h *WSHandler) Handle(conn *websocket.Conn) {
-	client := h.hub.Register(conn)
+	active, _ := conn.Locals(SessionCheckLocal).(ws.SessionCheck)
+	client := h.hub.Register(conn, active)
 	defer func() {
 		// Unregister waits for the writer goroutine to stop before the
 		// connection is closed, so nothing writes to a closed conn.

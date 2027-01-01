@@ -163,6 +163,15 @@ func (s *Sessions) authenticate(c *fiber.Ctx) (claims *Claims, fromCookie bool, 
 	return claims, fromCookie, ""
 }
 
+// SessionActive reports whether the session with these claims can still be
+// used: not expired and not revoked. Open WebSockets are re-checked with it.
+func (s *Sessions) SessionActive(c *Claims) bool {
+	if c.ExpiresAt != nil && !time.Now().Before(c.ExpiresAt.Time) {
+		return false
+	}
+	return !s.SessionRevoked(c)
+}
+
 // Ready reports whether sessions can be checked: the revocation list has been
 // read at least once. Before that every session is refused with 503.
 func (s *Sessions) Ready() bool {

@@ -151,3 +151,20 @@ func TestWSTicketNeverOutlivesItsSession(t *testing.T) {
 		})
 	}
 }
+
+func TestWSTicketCarriesSessionExpiry(t *testing.T) {
+	m := NewJWTManager("secret", time.Hour)
+	_, sess, err := m.GenerateSession(UserInfo{Username: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := m.GenerateWSTicket(UserInfo{Username: "alice"}, sess)
+	ticket, err := m.ValidateWSTicket(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := ticket.TicketSession()
+	if owner.ExpiresAt == nil || !owner.ExpiresAt.Equal(sess.ExpiresAt.Time) {
+		t.Errorf("owner expiry = %v, want the session's %v", owner.ExpiresAt, sess.ExpiresAt)
+	}
+}
