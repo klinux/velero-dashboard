@@ -9,9 +9,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// dummyHash is compared against when the username is unknown, to equalize timing.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("velero-dashboard-dummy-password"), bcrypt.DefaultCost)
-
 type localUser struct {
 	Username     string
 	PasswordHash string
@@ -23,6 +20,9 @@ type BasicProvider struct {
 	users    map[string]localUser
 	sessions *Sessions
 	logger   *zap.Logger
+	// dummyHash is compared against when the username is unknown, so the
+	// response takes as long as for a real user (see dummyHashFor).
+	dummyHash []byte
 }
 
 // NewBasicProvider creates a basic auth provider. usersEnv format: "user1:bcrypt_hash:role,user2:bcrypt_hash:role"
@@ -31,7 +31,38 @@ func NewBasicProvider(usersEnv string, sessions *Sessions, logger *zap.Logger) (
 	if len(users) == 0 {
 		logger.Warn("AUTH_MODE=basic but no valid users configured in AUTH_USERS")
 	}
-	return &BasicProvider{users: users, sessions: sessions, logger: logger}, nil
+	dummy, err := dummyHashFor(users, logger)
+	if err != nil {
+		return nil, err
+	}
+	return &BasicProvider{users: users, sessions: sessions, logger: logger, dummyHash: dummy}, nil
+}
+
+// dummyHashFor returns a bcrypt hash at the same cost as the configured
+// users' hashes. bcrypt's time is set by its cost, so a dummy at a different
+// cost (say 10 while the users' hashes are 12) would let response times tell
+// unknown usernames from real ones. If the users' costs differ, the highest
+// is used and a warning is logged, since those users are then told apart.
+func dummyHashFor(users map[string]localUser, logger *zap.Logger) ([]byte, error) {
+	cost, mixed := 0, false
+	for name, u := range users {
+		c, err := bcrypt.Cost([]byte(u.PasswordHash))
+		if err != nil {
+			logger.Warn("AUTH_USERS entry has an invalid bcrypt hash; that user can't sign in", zap.String("username", name))
+			continue
+		}
+		if cost != 0 && c != cost {
+			mixed = true
+		}
+		cost = max(cost, c)
+	}
+	if mixed {
+		logger.Warn("AUTH_USERS hashes use different bcrypt costs; login response times may reveal which user is which. Re-hash them with one cost.")
+	}
+	if cost == 0 {
+		cost = bcrypt.DefaultCost
+	}
+	return bcrypt.GenerateFromPassword([]byte("velero-dashboard-dummy-password"), cost)
 }
 
 func (p *BasicProvider) Mode() string {
@@ -118,7 +149,7 @@ func (p *BasicProvider) checkCredentials(username, password string) (*localUser,
 	if !ok {
 		// Run a bcrypt comparison anyway so response time doesn't reveal
 		// whether the username exists.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(p.dummyHash, []byte(password))
 		p.logger.Debug("Login attempt for unknown user", zap.String("username", username))
 		return nil, fiber.StatusUnauthorized, "invalid credentials"
 	}
