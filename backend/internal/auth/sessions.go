@@ -23,9 +23,9 @@ const (
 	// CodeSessionsUnavailable: the revocation list hasn't been read yet, so
 	// no session is accepted or started. Retry shortly.
 	CodeSessionsUnavailable = "SESSIONS_UNAVAILABLE"
-	// CodeRevocationPending: logout cleared the cookie and the session is
-	// refused by this replica, but the revocation is not saved yet (it is
-	// retried in the background).
+	// CodeRevocationPending: a logout or admin revocation is enforced by this
+	// replica, but not saved yet (it is retried in the background), so other
+	// replicas may still accept the sessions for a while.
 	CodeRevocationPending = "REVOCATION_PENDING"
 )
 
@@ -292,12 +292,19 @@ func (s *Sessions) RevokeSessions(c *fiber.Ctx) error {
 	if u := GetUser(c); u != nil {
 		actor = u.Username
 	}
+	fields := []zap.Field{zap.String("by", actor), zap.String("subject", req.Subject),
+		zap.String("username", req.Username), zap.Bool("all", req.All)}
 	if err != nil {
-		s.logger.Error("Failed to persist session revocation", zap.Error(err))
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to revoke sessions"})
+		// As with logout: enforced on this replica right away and retried in
+		// the background, but other replicas don't know yet.
+		s.logger.Error("Sessions revoked on this replica, but the revocation could not be saved yet",
+			append(fields, zap.Error(err))...)
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "revoked on this replica, but the revocation could not be saved yet; it will be retried",
+			"code":  CodeRevocationPending,
+		})
 	}
-	s.logger.Info("Sessions revoked", zap.String("by", actor), zap.String("subject", req.Subject),
-		zap.String("username", req.Username), zap.Bool("all", req.All))
+	s.logger.Info("Sessions revoked", fields...)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

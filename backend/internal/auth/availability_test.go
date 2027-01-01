@@ -183,3 +183,27 @@ func TestSessionActive(t *testing.T) {
 		t.Error("a revoked session should not be active")
 	}
 }
+
+func TestAdminRevocationReportsAPendingWriteWithACode(t *testing.T) {
+	store := &outageStore{MemoryStore: session.NewMemoryStore()}
+	env := newTestEnvWith(t, store)
+	admin := env.login(t, "alice")
+	bob := env.login(t, "bob")
+	store.failUpdate.Store(true)
+
+	req := httptest.NewRequest("POST", "/api/auth/sessions/revoke", strings.NewReader(`{"username":"bob"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(CSRFHeader, admin.csrfToken)
+	req.AddCookie(admin.cookie)
+	resp, err := env.app.Test(req, testTimeoutMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 503 || !strings.Contains(string(body), `"code":"`+CodeRevocationPending+`"`) {
+		t.Fatalf("got %d %s, want 503 with code %s", resp.StatusCode, body, CodeRevocationPending)
+	}
+	if status, _ := env.do(t, "GET", "/api/thing", bob.cookie, nil); status != 401 {
+		t.Errorf("bob's session still usable on this replica: %d", status)
+	}
+}
